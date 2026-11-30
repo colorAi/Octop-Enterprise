@@ -94,11 +94,11 @@ GitHub 下载较慢时，可使用[夸克网盘下载](https://pan.quark.cn/s/6d
 
 ## 交流群
 
-**Octop 企业版交流群**。扫码加入。
+**Octop 企业版交流群**已满 200 人。需要进群的朋友，请扫码添加微信好友，联系邀请入群。
 
 <div align="center">
 
-<img src="docs/assets/community/octop-group-20261124.png" alt="Octop 企业版交流群二维码" width="300">
+<img src="docs/assets/community/octop-wechat-contact-20261130.png" alt="添加微信好友并申请加入 Octop 企业版交流群的二维码" width="300">
 
 </div>
 

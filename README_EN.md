@@ -94,11 +94,11 @@ For client builds see the [desktop instructions](desktop/README.md); for detaile
 
 ## Community
 
-**Octop Enterprise community group** (Chinese-language). Scan the QR code to join.
+The **Octop Enterprise community group** (Chinese-language) has reached 200 members. To join, scan the QR code to add the WeChat contact and request an invitation.
 
 <div align="center">
 
-<img src="docs/assets/community/octop-group-20261124.png" alt="Octop Enterprise community group QR code" width="300">
+<img src="docs/assets/community/octop-wechat-contact-20261130.png" alt="WeChat contact QR code for requesting an Octop Enterprise community invitation" width="300">
 
 </div>
 
