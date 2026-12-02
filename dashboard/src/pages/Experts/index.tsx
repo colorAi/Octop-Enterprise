@@ -31,7 +31,6 @@ import {
   RefreshCw,
   Search,
   Store,
-  Users,
 } from "lucide-react";
 import PageShell from "../../layouts/PageShell";
 import TabLabel from "../../components/TabLabel";
@@ -53,19 +52,16 @@ import EditAgentDrawer from "./components/EditAgentDrawer";
 import CreateFromExpertDrawer, {
   type CreateFromTemplateSource,
 } from "./components/CreateFromExpertDrawer";
-import TeamDrawer from "./components/TeamDrawer";
-import type { TeamRecord } from "../../api/modules/teams";
-import { TeamCard } from "./components/TeamCard";
 import { PublishedExpertCard } from "./components/PublishedExpertCard";
 import AgentExpertsTable from "./components/AgentExpertsTable";
 import ExpertMarketTab from "./components/ExpertMarketTab";
 import { OctopEmptyMascot } from "../../components/EmptyState";
 import { pickLocale } from "../../utils/localizedText";
-import { isOwnedExpert, ownedExperts } from "../../utils/sharedExpert";
+import { ownedExperts } from "../../utils/sharedExpert";
 import { apiErrorMessage } from "../../utils/apiError";
 import styles from "./index.module.less";
 
-type TabKey = "my" | "teams" | "library" | "market";
+type TabKey = "my" | "library" | "market";
 type ViewMode = "card" | "table";
 const VIEW_STORAGE_KEY = "octop:experts-view";
 
@@ -221,10 +217,6 @@ export default function ExpertsPage() {
     () => localAgents.filter((item) => item.kind !== "team"),
     [localAgents],
   );
-  const teamAgents = useMemo(
-    () => localAgents.filter((item) => item.kind === "team"),
-    [localAgents],
-  );
   const visibleExpertAgents = useMemo(
     () =>
       expertAgents.filter((agent) =>
@@ -236,25 +228,6 @@ export default function ExpertsPage() {
         ),
       ),
     [expertAgents, searchNeedle],
-  );
-  const visibleTeamAgents = useMemo(
-    () =>
-      teamAgents.filter((agent) =>
-        textMatchesQuery(searchNeedle, agent.name, agent.description),
-      ),
-    [searchNeedle, teamAgents],
-  );
-  const pickableExperts = useMemo(
-    () =>
-      agents.filter(
-        (item) =>
-          item.kind !== "team" && (isOwnedExpert(item) || item.is_shared),
-      ),
-    [agents],
-  );
-  const localTeamMembers = useMemo(
-    () => pickableExperts.filter((item) => !item.bridge),
-    [pickableExperts],
   );
   const [newAgentId, setNewAgentId] = useState<string | null>(null);
 
@@ -271,16 +244,7 @@ export default function ExpertsPage() {
   const handleDeleted = useCallback(
     (agentId: string) => {
       setLocalAgents((prev) =>
-        prev
-          .filter((item) => item.agent_id !== agentId)
-          .map((item) =>
-            item.kind === "team" && item.member_ids?.includes(agentId)
-              ? {
-                  ...item,
-                  member_ids: item.member_ids.filter((id) => id !== agentId),
-                }
-              : item,
-          ),
+        prev.filter((item) => item.agent_id !== agentId),
       );
       void refreshAgents();
     },
@@ -289,10 +253,6 @@ export default function ExpertsPage() {
 
   // ── Edit Drawer ────────────────────────────────────────────────
   const [editAgent, setEditAgent] = useState<OctopAgent | null>(null);
-  const [teamDrawer, setTeamDrawer] = useState<
-    { mode: "create" } | { mode: "edit"; team: OctopAgent } | null
-  >(null);
-
   const handleEditSaved = useCallback(
     (
       updated: Pick<
@@ -565,104 +525,6 @@ export default function ExpertsPage() {
     visibleExpertAgents,
   ]);
 
-  const teamsContent = useMemo(() => {
-    if (teamAgents.length === 0) {
-      const canCreate = localTeamMembers.length >= 2;
-      return (
-        <div
-          className={`${styles.emptyLayout}${
-            isMobile ? ` ${styles.emptyLayoutMobile}` : ""
-          }`}
-        >
-          <StreamSetupGuide
-            className={styles.emptyGuide}
-            wide
-            plain
-            icon={<OctopEmptyMascot />}
-            title={t("experts.teams.emptyGuideTitle")}
-            description={t("experts.teams.emptyGuideDesc")}
-            steps={[
-              {
-                label: t("experts.teams.emptyGuideStepWhat"),
-                detail: t("experts.teams.emptyGuideStepWhatDetail"),
-              },
-              {
-                label: t("experts.teams.emptyGuideStepHow"),
-                detail: t("experts.teams.emptyGuideStepHowDetail"),
-              },
-              {
-                label: t("experts.teams.emptyGuideStepChat"),
-                detail: t("experts.teams.emptyGuideStepChatDetail"),
-              },
-            ]}
-            primaryAction={{
-              label: t("experts.teams.create"),
-              onClick: () => setTeamDrawer({ mode: "create" }),
-              icon: <Plus size={14} />,
-              disabled: !canCreate,
-              title: canCreate ? undefined : t("experts.teams.membersMin"),
-            }}
-          />
-        </div>
-      );
-    }
-    return (
-      <>
-        <div className={styles.gridToolbar}>
-          <span className={styles.gridCount}>
-            {t("experts.teams.total", { count: visibleTeamAgents.length })}
-          </span>
-          <div className={styles.gridToolbarRight}>
-            {toolbarSearch}
-            {refreshButton}
-            <button
-              className={styles.toolbarBtn}
-              type="button"
-              onClick={() => setTeamDrawer({ mode: "create" })}
-            >
-              {t("experts.teams.create")}
-            </button>
-          </div>
-        </div>
-        {visibleTeamAgents.length === 0 ? (
-          <div className={styles.searchEmpty}>{t("experts.searchEmpty")}</div>
-        ) : (
-          <div className={styles.cardGrid}>
-            {visibleTeamAgents.map((agent) => (
-              <div key={agent.agent_id}>
-                <TeamCard
-                  agent={agent}
-                  experts={pickableExperts}
-                  onEdit={(id) => {
-                    const row = teamAgents.find((item) => item.agent_id === id);
-                    if (row?.bridge) {
-                      message.info(t("chat.remoteExpert.manageToast"));
-                      return;
-                    }
-                    if (row) setTeamDrawer({ mode: "edit", team: row });
-                  }}
-                  onDeleted={handleDeleted}
-                  onStateChange={handleStateChange}
-                />
-              </div>
-            ))}
-          </div>
-        )}
-      </>
-    );
-  }, [
-    handleDeleted,
-    handleStateChange,
-    isMobile,
-    localTeamMembers,
-    pickableExperts,
-    refreshButton,
-    t,
-    teamAgents,
-    toolbarSearch,
-    visibleTeamAgents,
-  ]);
-
   const visiblePublishedExperts = useMemo(
     () =>
       publishedExperts.filter((expert) =>
@@ -822,13 +684,17 @@ export default function ExpertsPage() {
     [agentExpertIds, lang],
   );
 
+  const canSkillHub = Boolean(currentUser?.public_skillhub_enabled);
+  const resolvedTab: TabKey =
+    activeTab === "market" && !canSkillHub ? "my" : activeTab;
+
   return (
     <PageShell.FillTabs
       title={t("pageShell.experts.title")}
       subtitle={t("pageShell.experts.subtitle")}
     >
       <Tabs
-        activeKey={activeTab}
+        activeKey={resolvedTab}
         onChange={(k) => setActiveTab(k as TabKey)}
         items={[
           {
@@ -839,31 +705,25 @@ export default function ExpertsPage() {
             children: myExpertsContent,
           },
           {
-            key: "teams",
-            label: (
-              <TabLabel icon={Users}>
-                {t("experts.myTeams")}
-                <span className={styles.tabBetaBadge}>
-                  {t("experts.teams.betaBadge")}
-                </span>
-              </TabLabel>
-            ),
-            children: teamsContent,
-          },
-          {
             key: "library",
             label: (
               <TabLabel icon={BookOpen}>{t("experts.expertLibrary")}</TabLabel>
             ),
             children: libraryContent,
           },
-          {
-            key: "market",
-            label: (
-              <TabLabel icon={Store}>{t("experts.expertMarket")}</TabLabel>
-            ),
-            children: marketContent,
-          },
+          ...(canSkillHub
+            ? [
+                {
+                  key: "market",
+                  label: (
+                    <TabLabel icon={Store}>
+                      {t("experts.expertMarket")}
+                    </TabLabel>
+                  ),
+                  children: marketContent,
+                },
+              ]
+            : []),
         ]}
       />
 
@@ -880,36 +740,6 @@ export default function ExpertsPage() {
         lang={lang}
         onClose={() => setCreateSource(null)}
         onCreated={handleCreated}
-      />
-
-      <TeamDrawer
-        open={!!teamDrawer}
-        mode={teamDrawer?.mode ?? "create"}
-        team={teamDrawer?.mode === "edit" ? teamDrawer.team : null}
-        experts={localTeamMembers}
-        onClose={() => setTeamDrawer(null)}
-        onSaved={(saved: TeamRecord) => {
-          setTeamDrawer(null);
-          setActiveTab("teams");
-          setLocalAgents((prev) =>
-            prev.map((item) =>
-              item.agent_id === saved.agent_id
-                ? {
-                    ...item,
-                    name: saved.name,
-                    description: saved.description ?? null,
-                    default_model: saved.default_model ?? null,
-                    color: saved.color ?? item.color,
-                    icon_name: saved.icon_name ?? item.icon_name,
-                    welcome_message:
-                      saved.welcome_message ?? item.welcome_message,
-                    member_ids: saved.member_ids,
-                  }
-                : item,
-            ),
-          );
-          void refreshAgents({ silent: true, force: true });
-        }}
       />
     </PageShell.FillTabs>
   );

@@ -83,6 +83,19 @@ class ExecutionRepo:
             return str(row[0]) if row else None
 
     def configure_sandbox_budget(self, *, total: int, sandbox: int) -> None:
+        if total == 0 and sandbox == 0:
+            with self._transaction() as (conn, _):
+                if (
+                    conn.execute(
+                        "SELECT 1 FROM execution_nodes WHERE role<>'web' AND state<>'stopped' LIMIT 1"
+                    ).fetchone()
+                    or conn.execute("SELECT 1 FROM execution_sandboxes LIMIT 1").fetchone()
+                ):
+                    raise ExecutionConflict("executor_stop_unconfirmed")
+                conn.execute(
+                    "UPDATE execution_sandbox_budget SET limit_bytes=0,sandbox_bytes=0,pressure_until=0 WHERE id=1"
+                )
+            return
         if not 6 * 1024**2 <= sandbox <= total <= 1024**5:
             raise ValueError("invalid_sandbox_memory_budget")
         with self._transaction() as (conn, _):
@@ -596,6 +609,33 @@ class ExecutionRepo:
                 self._lose_node(conn, now, row["node_id"], row["incarnation"])
             return len(rows)
 
+    def relinquish_lease(self, node: str, incarnation: str) -> None:
+        """Mark a gracefully shutting-down node's lease expired after tasks finish."""
+        with self._transaction() as (conn, now):
+            row = conn.execute(
+                "SELECT state FROM execution_nodes WHERE node_id=? AND incarnation=?",
+                (node, incarnation),
+            ).fetchone()
+            if not row or row["state"] == "stopped":
+                return
+            conn.execute(
+                "UPDATE execution_nodes SET lease_until=0,updated_at=? WHERE node_id=? AND incarnation=?",
+                (now, node, incarnation),
+            )
+            self._lose_node(conn, now, node, incarnation)
+
+    def lease_expired(self, node: str, incarnation: str) -> bool:
+        """True when *node*/*incarnation* no longer holds a live lease against DB clock."""
+        with self.db.connect() as conn:
+            now = self._now(conn)
+            row = conn.execute(
+                "SELECT state,lease_until FROM execution_nodes WHERE node_id=? AND incarnation=?",
+                (node, incarnation),
+            ).fetchone()
+            if not row:
+                return False
+            return bool(row["state"] in {"suspect", "stopped"} or int(row["lease_until"]) <= now)
+
     def _lose_node(self, conn: Any, now: int, node: str, incarnation: str) -> None:
         conn.execute(
             "UPDATE execution_nodes SET state='suspect',updated_at=? WHERE node_id=? AND incarnation=?",
@@ -643,6 +683,8 @@ class ExecutionRepo:
                 or not evidence.get("finished_at")
             ):
                 raise ExecutionConflict("executor_stop_unconfirmed")
+            if str(row["container_id"]).startswith("process:") and int(row["lease_until"]) > now:
+                raise ExecutionConflict("executor_lease_still_active")
             has_budget = self._has_sandbox_schema(conn)
             reserved = (
                 conn.execute(

@@ -32,13 +32,7 @@ vi.mock("../../../api/modules/userRoles", () => ({
   userRoleDrift: () => false,
   userRoleLabel: () => "user",
 }));
-vi.mock("../../Experts/components/agentBackendForm", () => ({
-  fetchFilesystemDefaults: async () => ({ tree_root: "/" }),
-}));
 vi.mock("../../Experts/components/EditAgentDrawer", () => ({
-  default: () => null,
-}));
-vi.mock("../../Experts/components/RootDirSelect", () => ({
   default: () => null,
 }));
 vi.mock("./InviteDrawer", () => ({ default: () => null }));

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clientConfigApi } from "../../../api/modules/clientConfig";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
-import styles from "./UpdateConfig.module.less";
+import styles from "./ClientConfigPublish.module.less";
 
 export default function ClientConfigPublish() {
   const user = useCurrentUser();

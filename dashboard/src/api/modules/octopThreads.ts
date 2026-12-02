@@ -84,6 +84,14 @@ export interface OctopThread {
 }
 
 export interface OctopThreadHistory {
+  local_stopped_turns?: Array<{
+    task_id: string;
+    after_message_id: string;
+    content: Array<
+      { type: "text"; text: string } | { type: "thinking"; thinking: string }
+    >;
+  }>;
+  local_task_id?: string | null;
   local_artifact_turns?: import("../desktopRuntime").LocalArtifactTurn[];
   local_artifacts?: import("../desktopRuntime").LocalArtifact[];
   execution_location?: "desktop" | "server";

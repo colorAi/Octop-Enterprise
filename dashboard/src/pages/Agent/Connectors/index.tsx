@@ -109,9 +109,6 @@ function buildCredentials(
     } else {
       const api_key = String(values.api_key ?? "").trim();
       if (api_key) credentials.api_key = api_key;
-      if (entry.kind === "tencent-ima" && values.client_id) {
-        credentials.client_id = values.client_id;
-      }
       if (entry.kind === "tencent-lexiang" && values.client_id) {
         credentials.client_id = values.client_id;
       }
@@ -259,22 +256,16 @@ function customCredentialConfigChanged(
 }
 
 function openAuthorizeLabel(
-  kind: string,
+  _kind: string,
   t: (key: string, fallback: string) => string,
 ): string {
-  if (kind === "tencent-ima") {
-    return t("connectors.openAuthorizePage", "打开授权页");
-  }
   return t("connectors.openTokenPage", "打开授权页");
 }
 
 function authCodeGuideLabel(
-  kind: string,
+  _kind: string,
   t: (key: string, fallback: string) => string,
 ): string {
-  if (kind === "tencent-news") {
-    return t("connectors.newsAuthGuide", "如何获取腾讯新闻 API Key");
-  }
   return t("connectors.authCodeDoc", "查看如何获取授权码");
 }
 
@@ -1892,29 +1883,10 @@ function ConnectorConfigDrawer({
                     placeholder={
                       hasStoredCredentials
                         ? t("connectors.secretPlaceholder", "留空表示不修改")
-                        : entry.kind === "tencent-ima"
-                        ? t(
-                            "connectors.imaApiKeyPlaceholder",
-                            "从 IMA 配置页复制（仅展示一次）",
-                          )
                         : t("connectors.apiKeyPlaceholder", "粘贴 API Key")
                     }
                   />
                 </Form.Item>
-                {entry.kind === "tencent-ima" && (
-                  <Form.Item
-                    name="client_id"
-                    label="Client ID"
-                    rules={[{ required: true }]}
-                  >
-                    <Input
-                      placeholder={t(
-                        "connectors.imaClientIdPlaceholder",
-                        "从 IMA 配置页复制",
-                      )}
-                    />
-                  </Form.Item>
-                )}
                 {entry.kind === "tencent-lexiang" && (
                   <Form.Item
                     name="client_id"

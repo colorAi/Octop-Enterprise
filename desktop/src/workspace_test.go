@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"octop.desktop/internal/company"
+	"octop.desktop/internal/companyprojects"
 )
 
 func TestDirectorySelectionTreatsNativeCancellationAsNoSelection(t *testing.T) {
@@ -49,61 +50,46 @@ func TestDirectorySelectionPreservesRealDialogFailures(t *testing.T) {
 func TestWorkspaceSettingsScopedToCompanyAndOwner(t *testing.T) {
 	t.Setenv("OCTOP_HOME", t.TempDir())
 	folder := filepath.Join(t.TempDir(), "工作资料")
-	if err := saveWorkspace("http://company.test", 7, folder); err != nil {
+	if err := saveWorkspace("http://company.test", 7, "test-installation", folder); err != nil {
 		t.Fatal(err)
 	}
-	if readWorkspace("http://company.test", 7) != folder {
+	if readWorkspace("http://company.test", 7, "test-installation") != folder {
 		t.Fatal("saved folder was lost")
 	}
-	if readWorkspace("http://company.test", 8) != "" || readWorkspace("http://other.test", 7) != "" {
+	if readWorkspace("http://company.test", 8, "test-installation") != "" || readWorkspace("http://other.test", 7, "test-installation") != "" {
 		t.Fatal("folder leaked across accounts or servers")
 	}
-	if err := saveWorkspace("http://company.test", 7, ""); err != nil {
+	if err := saveWorkspace("http://company.test", 7, "test-installation", ""); err != nil {
 		t.Fatal(err)
 	}
-	if readWorkspace("http://company.test", 7) != "" {
+	if readWorkspace("http://company.test", 7, "test-installation") != "" {
 		t.Fatal("removed folder was restored")
 	}
 }
 
-func TestDefaultWorkspacePrefersWindowsInstallAndFallsBackWhenUnwritable(t *testing.T) {
-	install, home := t.TempDir(), t.TempDir()
-	folder, err := createDefaultWorkspace(install, home, "windows", "account-a")
-	if err != nil || folder != filepath.Join(install, "Workspace", "account-a") {
-		t.Fatal(folder, err)
-	}
-	blocked := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(blocked, []byte("blocked"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	fallback, err := createDefaultWorkspace(blocked, home, "windows", "account-b")
-	if err != nil || fallback != filepath.Join(home, "Octop Workspace", "account-b") {
-		t.Fatal(fallback, err)
-	}
-	if _, err := os.Stat(folder); err != nil {
-		t.Fatal("default project was not created", err)
-	}
-	mac, err := createDefaultWorkspace(install, home, "darwin", "account-a")
-	if err != nil || mac == folder || mac != filepath.Join(home, "Octop Workspace", "account-a") {
-		t.Fatal("macOS project must stay outside the application bundle", mac, err)
-	}
-}
-
-func TestWorkspaceClearAndUnavailableChoicesDoNotCreateNewDefaults(t *testing.T) {
+func TestClearedOrMigratedWorkspaceStaysClearedOnLogin(t *testing.T) {
 	t.Setenv("OCTOP_HOME", t.TempDir())
-	const base = "https://company.test"
-	if err := saveWorkspace(base, 7, ""); err != nil {
+	base := "https://company.test"
+	app := &App{}
+	if err := saveWorkspace(base, 7, "test-installation", ""); err != nil {
 		t.Fatal(err)
 	}
-	if folder, err := savedOrDefaultWorkspace(base, 7); err != nil || folder != "" {
-		t.Fatal("explicitly cleared project was recreated", folder, err)
+	if err := app.readLegacyWorkspaceLocked(base, 7, "test-installation"); err != nil || app.workspacePath != "" {
+		t.Fatal("cleared workspace restored", err)
 	}
-	missing := filepath.Join(t.TempDir(), "missing")
-	if err := saveWorkspace(base, 7, missing); err != nil {
+	root := t.TempDir()
+	if err := saveWorkspace(base, 7, "test-installation", root); err != nil {
 		t.Fatal(err)
 	}
-	if folder, err := savedOrDefaultWorkspace(base, 7); err != nil || folder != missing {
-		t.Fatal("saved project was silently replaced", folder, err)
+	store, err := companyprojects.Open(filepath.Join(companyStateDir(base, 7, "test-installation"), "projects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateLegacyReceipts(nil, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.readLegacyWorkspaceLocked(base, 7, "test-installation"); err != nil || app.workspacePath != "" {
+		t.Fatal("migrated grant restored on login", err)
 	}
 }
 
@@ -124,7 +110,7 @@ func TestWorkspaceBridgeRejectsWrongNonceAndArbitraryPaths(t *testing.T) {
 	}
 }
 
-func TestWorkspaceReconnectRestoresOnlyMatchingOwner(t *testing.T) {
+func TestWorkspaceReconnectRestoresOnlyMatchingInstallationAndOwner(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		t.Skip("company desktop platforms")
 	}
@@ -144,10 +130,14 @@ func TestWorkspaceReconnectRestoresOnlyMatchingOwner(t *testing.T) {
 			return
 		}
 		owner := 7
+		installation := "test-installation"
+		if hello["credential"] == "octop-pair.reinstalled" {
+			installation = "replacement-installation"
+		}
 		if hello["credential"] == "octop-pair.other" {
 			owner = 8
 		}
-		_ = wsjson.Write(ctx, conn, map[string]any{"type": "ready", "device_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "owner_user_id": owner, "protocol_version": 2, "heartbeat_seconds": 15, "expires_at": time.Now().Add(time.Hour).Unix(), "credential": "octop-device.test"})
+		_ = wsjson.Write(ctx, conn, map[string]any{"type": "ready", "installation_id": installation, "device_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "owner_user_id": owner, "protocol_version": 2, "heartbeat_seconds": 15, "expires_at": time.Now().Add(time.Hour).Unix(), "credential": "octop-device.test"})
 		for {
 			var frame map[string]any
 			if wsjson.Read(ctx, conn, &frame) != nil || frame["type"] == "revoke" {
@@ -157,36 +147,73 @@ func TestWorkspaceReconnectRestoresOnlyMatchingOwner(t *testing.T) {
 	}))
 	defer server.Close()
 	folder := t.TempDir()
-	if err := saveWorkspace(server.URL, 7, folder); err != nil {
+	if err := saveWorkspace(server.URL, 7, "test-installation", folder); err != nil {
+		t.Fatal(err)
+	}
+	oldScope := companyStateDir(server.URL, 7, "test-installation")
+	oldStore, err := companyprojects.Open(filepath.Join(oldScope, "projects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = oldStore.Register(folder); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join("tasks", "saved-task", "task.json")
+	if err = os.MkdirAll(filepath.Dir(filepath.Join(oldScope, pending)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(oldScope, pending), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		code     string
 		restored bool
-	}{{"octop-pair.same", true}, {"octop-pair.other", false}} {
+	}{{"octop-pair.same", true}, {"octop-pair.other", false}, {"octop-pair.reinstalled", false}} {
 		app := &App{company: company.NewClient(), companyURL: server.URL, workspaceNonce: "nonce"}
 		if err := app.performWorkspaceAction("nonce", server.URL, "pair", tc.code); err != nil {
 			t.Fatal(err)
 		}
-		if app.workspaceGrant == nil || (!tc.restored && (app.workspacePath == "" || app.workspacePath == folder)) {
-			t.Fatal("new owner did not receive an independent default project")
+		if app.workspaceGrant != nil {
+			t.Fatal("issued single-folder grant before capability negotiation")
+		}
+		if err := app.setProjectModeLocked(false); err != nil {
+			t.Fatal(err)
+		}
+		if !tc.restored && (app.workspaceGrant != nil || app.workspacePath != "") {
+			t.Fatal("new owner received an unsolicited single-folder grant")
 		}
 		if tc.restored {
-			if app.workspacePath != folder || !app.workspaceGrant.Writable || !app.workspaceGrant.AllowCompany {
+			canonical, err := filepath.EvalSymlinks(folder)
+			if err != nil || app.workspaceGrant == nil || app.workspacePath != canonical || !app.workspaceGrant.Writable || !app.workspaceGrant.AllowCompany {
 				t.Fatal("work folder permissions missing")
 			}
 			if err := app.performWorkspaceAction("nonce", server.URL, "clear", ""); err != nil {
 				t.Fatal(err)
 			}
-			if len(app.company.Grants()) != 0 || readWorkspace(server.URL, 7) != "" {
+			if len(app.company.Grants()) != 0 || readWorkspace(server.URL, 7, "test-installation") != "" {
 				t.Fatal("remove did not revoke and forget folder")
 			}
-			_ = saveWorkspace(server.URL, 7, folder)
+			_ = saveWorkspace(server.URL, 7, "test-installation", folder)
+		}
+		if tc.code == "octop-pair.reinstalled" {
+			if err := app.setProjectModeLocked(true); err != nil {
+				t.Fatal(err)
+			}
+			newStore, err := app.projectStoreLocked(server.URL)
+			if err != nil || len(newStore.Snapshot().Projects) != 0 {
+				t.Fatal("new company inherited a project", err)
+			}
+			if _, err = os.Stat(filepath.Join(app.projectScope, pending)); !os.IsNotExist(err) {
+				t.Fatal("new company inherited a pending receipt", err)
+			}
+			if _, err = os.Stat(filepath.Join(oldScope, pending)); err != nil {
+				t.Fatal("original receipt lost", err)
+			}
 		}
 		app.company.Close(true)
 	}
 	missing := filepath.Join(folder, "removed-folder")
-	_ = saveWorkspace(server.URL, 7, missing)
+	_ = saveWorkspace(server.URL, 7, "test-installation", missing)
 	app := &App{company: company.NewClient(), companyURL: server.URL, workspaceNonce: "nonce"}
 	if err := app.performWorkspaceAction("nonce", server.URL, "pair", "octop-pair.same"); err != nil {
 		t.Fatal(err)
@@ -198,7 +225,7 @@ func TestWorkspaceReconnectRestoresOnlyMatchingOwner(t *testing.T) {
 }
 
 func TestCompanyDefaultsToChinese(t *testing.T) {
-	if companyOnly && defaultSettings().Locale != LocaleZH {
+	if defaultSettings().Locale != LocaleZH {
 		t.Fatal("employee install must default to Chinese")
 	}
 }

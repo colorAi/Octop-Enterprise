@@ -24,25 +24,31 @@ _FINGERPRINT_KEYS = (
 
 
 async def load_tools_with_remote_schema(server_name: str, spec: dict[str, Any]) -> list[Any]:
-    """Load allowlisted tools without replacing nested JSON Schema fields with strings."""
+    """Load allowlisted tools preserving complex nested JSON Schema fields."""
     from langchain_mcp_adapters.client import MultiServerMCPClient
     from langchain_mcp_adapters.sessions import StreamableHttpConnection
-    from octop_harness.mcp import _wrap_tool_arguments
+
+    from octop.engine.mcp_schema import sanitize_llm_tool_name, wrap_mcp_tool_arguments
 
     connection: StreamableHttpConnection = {
         "transport": "streamable_http",
         "url": spec["url"],
-        "headers": spec["headers"],
+        "headers": spec.get("headers", {}),
     }
+    if "httpx_client_factory" in spec:
+        connection["httpx_client_factory"] = spec["httpx_client_factory"]
     client = MultiServerMCPClient({server_name: connection}, tool_name_prefix=True)
-    allowed = set(spec["allowed_tools"])
+    allowed = set(spec["allowed_tools"]) if "allowed_tools" in spec else None
     aliases = spec.get("tool_arg_aliases", {})
     prefix = f"{server_name}_"
     tools = []
     for tool in await client.get_tools():
         name = tool.name.removeprefix(prefix)
-        if name in allowed:
-            _wrap_tool_arguments(tool, aliases=aliases.get(name))
+        if allowed is None or name in allowed:
+            wrap_mcp_tool_arguments(tool, aliases=aliases.get(name))
+            sanitized = sanitize_llm_tool_name(tool.name)
+            if sanitized != tool.name:
+                tool.name = sanitized
             tools.append(tool)
     return tools
 

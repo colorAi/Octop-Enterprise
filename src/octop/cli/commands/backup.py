@@ -11,14 +11,26 @@ from octop.config import load_config
 from octop.infra.backup.auto import create_and_store_auto_backup
 from octop.infra.backup.store import place_backup_file
 from octop.infra.backup.system_archive import create_system_backup, restore_system_backup
-from octop.infra.db.factory import open_database
+from octop.infra.db.factory import assert_postgresql_control_plane, open_database
+from octop.infra.db.installation import FRESH_INSTALL_REQUIRED, inspect_database
 from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import DatabasePool
 from octop.infra.db.services import build_shared_services
+from octop.infra.utils.env_file import apply_env_file, env_file_path
 from octop.infra.utils.paths import PathLayout
 
 
 def _paths(home: Path | None = None) -> PathLayout:
     return PathLayout(home) if home is not None else PathLayout.from_env()
+
+
+def _require_backup_source(db: DatabasePool, paths: PathLayout) -> None:
+    if db.dialect == "postgresql":
+        with db.connect() as conn:
+            if not inspect_database(conn, paths.root):
+                raise click.ClickException(FRESH_INSTALL_REQUIRED)
+    else:
+        run_migrations(db)
 
 
 @click.group()
@@ -51,12 +63,14 @@ def create(
 ) -> None:
     """Create a selected-content backup archive."""
     paths = _paths(home)
-    config = load_config(paths.config)
+    apply_env_file(env_file_path(paths.root))
+    config = load_config(paths.config, write_defaults=False)
+    assert_postgresql_control_plane(config.database)
     db = open_database(config, paths)
-    run_migrations(db)
-    services = build_shared_services(db=db, paths=paths, config=config)
-    rows = services.agent_repo.list_all()
     try:
+        _require_backup_source(db, paths)
+        services = build_shared_services(db=db, paths=paths, config=config)
+        rows = services.agent_repo.list_all()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp) / "backup.tar.gz"
             suggested = create_system_backup(
@@ -99,7 +113,7 @@ def auto() -> None:
 def auto_status(home: Path | None) -> None:
     """Print automatic backup settings from config.json."""
     paths = _paths(home)
-    config = load_config(paths.config)
+    config = load_config(paths.config, write_defaults=False)
     backup_cfg = config.backup
     click.echo(f"auto_enabled: {backup_cfg.auto_enabled}")
     click.echo(f"schedule: {backup_cfg.schedule}")
@@ -120,12 +134,14 @@ def auto_status(home: Path | None) -> None:
 def auto_run(home: Path | None) -> None:
     """Create one automatic backup now and apply retention pruning."""
     paths = _paths(home)
-    config = load_config(paths.config)
+    apply_env_file(env_file_path(paths.root))
+    config = load_config(paths.config, write_defaults=False)
+    assert_postgresql_control_plane(config.database)
     db = open_database(config, paths)
-    run_migrations(db)
-    services = build_shared_services(db=db, paths=paths, config=config)
-    rows = services.agent_repo.list_all()
     try:
+        _require_backup_source(db, paths)
+        services = build_shared_services(db=db, paths=paths, config=config)
+        rows = services.agent_repo.list_all()
         entry, deleted = create_and_store_auto_backup(
             paths=paths,
             agent_rows=rows,
@@ -152,19 +168,11 @@ def auto_run(home: Path | None) -> None:
     "--home", type=click.Path(path_type=Path), default=None, help="Octop home (default ~/.octop)."
 )
 @click.option("--no-config", is_flag=True, default=False, help="Do not restore config.json / env.")
-@click.option(
-    "--owner-user-id",
-    type=int,
-    default=None,
-    help="For LightClaw migration archives: Octop user id that receives imported ownership "
-    "(default: first admin among current users).",
-)
 @click.option("--yes", is_flag=True, default=False, help="Skip confirmation.")
 def restore(
     archive: Path,
     home: Path | None,
     no_config: bool,
-    owner_user_id: int | None,
     yes: bool,
 ) -> None:
     """Restore from a backup archive. Stop ``octop run`` first for a clean restore."""
@@ -174,15 +182,18 @@ def restore(
             abort=True,
         )
     paths = _paths(home)
-    config = load_config(paths.config)
+    apply_env_file(env_file_path(paths.root))
+    config = load_config(paths.config, write_defaults=False)
+    assert_postgresql_control_plane(config.database)
     db = open_database(config, paths)
-    result = restore_system_backup(
-        archive,
-        paths=paths,
-        pool=db,
-        db_config=config.database,
-        restore_config=not no_config,
-        owner_user_id=owner_user_id,
-    )
-    db.close()
+    try:
+        result = restore_system_backup(
+            archive,
+            paths=paths,
+            pool=db,
+            db_config=config.database,
+            restore_config=not no_config,
+        )
+    finally:
+        db.close()
     click.echo(f"restored: {result}")

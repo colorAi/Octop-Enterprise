@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from scalar_fastapi import get_scalar_api_reference
 
 from octop.api.middleware.jwt_auth import install as install_jwt_auth
@@ -127,9 +127,6 @@ def build_app(server: OctopServer) -> FastAPI:
     cfg = server.services.config if server.services else getattr(server, "config", None)
     enable_dashboard = cfg.enable_dashboard if cfg else True
     enable_api_docs = cfg.enable_api_docs if cfg else False
-    enable_mobile = (
-        cfg.capabilities.mobile.enabled if cfg and cfg.capabilities.mobile.enabled else False
-    )
 
     app = FastAPI(
         title="Octop API",
@@ -154,39 +151,15 @@ def build_app(server: OctopServer) -> FastAPI:
             expose_headers=[ACCESS_TOKEN_RESPONSE_HEADER],
         )
 
-    from octop.api.middleware.bridge_proxy import install as install_bridge_proxy
     from octop.api.middleware.runtime_activity import RuntimeActivityMiddleware
     from octop.api.middleware.source_publication import SourcePublicationMiddleware
 
-    # Bridge proxy must sit inside JWT auth so ``request.state.octop_user`` is set
-    # (Starlette runs the last-added middleware first).
     app.add_middleware(SourcePublicationMiddleware, server=server)
     app.add_middleware(RuntimeActivityMiddleware, server=server)
-    install_bridge_proxy(app, server)
     install_jwt_auth(app, server)
     install_setup_lockdown(app, server)
 
-    if server.app_runtime is not None and server.app_runtime.bridge_manager is not None:
-        from octop.api.bridge_peer import prepare_peer_dashboard_turn
-        from octop.api.routers.browser.stream import run_browser_stream_session
-
-        server.app_runtime.bridge_manager.bind_asgi_app(
-            app,
-            peer_turn_runner=prepare_peer_dashboard_turn,
-            peer_browser_runner=run_browser_stream_session,
-        )
-
-    from octop.infra.setup.tls.challenge import challenge_store
-
-    @app.get("/.well-known/acme-challenge/{token}", include_in_schema=False)
-    async def acme_http01_challenge(token: str) -> PlainTextResponse:
-        body = challenge_store.get(token)
-        if body is None:
-            raise HTTPException(status_code=404, detail="challenge not found")
-        return PlainTextResponse(body)
-
     from octop.api.routers import (
-        acp,
         admin,
         agent_files,
         agent_tools,
@@ -196,16 +169,13 @@ def build_app(server: OctopServer) -> FastAPI:
         auth_oauth,
         auth_oidc,
         backup,
-        bridge,
         browser,
-        channels,
         chat,
         client_config,
         communication,
         company_runtime,
         connectors,
         cron,
-        desktop,
         devices,
         envs,
         executions,
@@ -218,16 +188,13 @@ def build_app(server: OctopServer) -> FastAPI:
         internal_mcp,
         invites,
         knowledge_bases,
-        mbti,
         media_generation,
         memory,
         memory_portable,
-        mobile,
         ollama_models,
         onnx_models,
         plugins,
         preferences,
-        proactive_care,
         providers,
         search,
         settings,
@@ -236,9 +203,6 @@ def build_app(server: OctopServer) -> FastAPI:
         skills,
         slash,
         subagents,
-        teams,
-        terminal,
-        update,
         uploads,
         usage,
         user_roles,
@@ -246,13 +210,11 @@ def build_app(server: OctopServer) -> FastAPI:
         voice,
         workspace,
     )
-    from octop.api.routers.filesystem import router as filesystem_router
     from octop.api.routers.observability import router as observability_router
     from octop.api.routers.providers import admin_router as admin_providers_router
     from octop.api.routers.security import router as security_router
     from octop.api.routers.storage_backends import admin_router as admin_storage_router
     from octop.api.routers.storage_backends import user_router as storage_backends_user_router
-    from octop.api.routers.tls import router as tls_router
     from octop.api.routers.voice import admin_router as admin_voice_router
 
     _mount_routers(
@@ -274,11 +236,9 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(executions.router, "/api/executions", ["chat"]),
             _RouterMount(agents.router, "/api/agents", ["agents"]),
             _RouterMount(agent_tools.router, "/api", ["agents"]),
-            _RouterMount(acp.router, "/api", ["agents"]),
             _RouterMount(chat.router, "/api", ["chat"]),
             _RouterMount(slash.router, "/api", ["slash"]),
             _RouterMount(connectors.router, "/api", ["connectors"]),
-            _RouterMount(bridge.router, "/api", ["bridge"]),
             _RouterMount(communication.router, "/api/im", ["communication"]),
             _RouterMount(group_experts.router, "/api/im", ["communication"]),
             _RouterMount(
@@ -286,7 +246,6 @@ def build_app(server: OctopServer) -> FastAPI:
             ),
             _RouterMount(knowledge_bases.router, "/api", ["knowledge"]),
             _RouterMount(internal_mcp.router, "/api", ["internal-mcp"]),
-            _RouterMount(channels.router, "/api", ["channels"]),
             _RouterMount(cron.router, "/api", ["cron"]),
             _RouterMount(settings.router, "/api", ["settings"]),
             _RouterMount(client_config.router, "/api", ["client-config"]),
@@ -304,44 +263,46 @@ def build_app(server: OctopServer) -> FastAPI:
                 "/api/admin/media-generation",
                 ["providers"],
             ),
-            _RouterMount(tls_router, "/api/admin/tls", ["tls"]),
             _RouterMount(security_router, "/api/admin/security", ["security"]),
             _RouterMount(admin_storage_router, "/api/admin/storage-backends", ["admin"]),
             _RouterMount(
                 storage_backends_user_router, "/api/storage-backends", ["storage-backends"]
             ),
-            _RouterMount(filesystem_router, "/api/filesystem", ["filesystem"]),
-            _RouterMount(mbti.router, "/api", ["mbti"]),
             _RouterMount(experts.router, "/api", ["experts"]),
-            _RouterMount(teams.router, "/api", ["teams"]),
             _RouterMount(workspace.router, "/api", ["workspace"]),
             _RouterMount(agent_files.router, "/api", ["agent_files"]),
             _RouterMount(memory.router, "/api", ["memory"]),
             _RouterMount(memory_portable.router, "/api", ["memory"]),
-            _RouterMount(proactive_care.router, "/api", ["proactive-care"]),
             _RouterMount(usage.router, "/api", ["usage"]),
             _RouterMount(usage.admin_router, "/api/admin", ["admin"]),
             _RouterMount(skill_packages.router, "/api", ["skill-packages"]),
             _RouterMount(skills.router, "/api", ["skills"]),
             _RouterMount(subagents.router, "/api", ["subagents"]),
-            _RouterMount(terminal.router, "/api", ["terminal"]),
             _RouterMount(uploads.router, "/api", ["chat"]),
             _RouterMount(devices.router, "/api", ["devices"]),
             _RouterMount(company_runtime.router, "/api", ["devices"]),
-            _RouterMount(update.router, "/api", ["update"]),
             _RouterMount(browser.router, "/api", ["browser"]),
-            _RouterMount(desktop.router, "/api", ["desktop"]),
             _RouterMount(ollama_models.router, "/api", ["ollama"]),
             _RouterMount(onnx_models.router, "/api", ["onnx"]),
             _RouterMount(plugins.router, "/api", ["plugins"]),
         ],
     )
 
-    if enable_mobile:
+    # The SQLite harness retains legacy APIs. A fresh production setup also
+    # starts without a bound database, so absence of PostgreSQL alone is insufficient.
+    from octop.infra.backend.isolation import isolation_enabled
+    from octop.infra.db.factory import allow_sqlite_control_plane
+
+    if allow_sqlite_control_plane() and not isolation_enabled(cfg):
+        from octop.api.routers import acp, filesystem, teams, terminal
+
         _mount_routers(
             app,
             [
-                _RouterMount(mobile.router, "/api", ["mobile"]),
+                _RouterMount(acp.router, "/api", ["agents"]),
+                _RouterMount(filesystem.router, "/api/filesystem", ["filesystem"]),
+                _RouterMount(teams.router, "/api", ["teams"]),
+                _RouterMount(terminal.router, "/api", ["terminal"]),
             ],
         )
 

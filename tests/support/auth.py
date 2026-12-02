@@ -7,22 +7,14 @@ from typing import Any
 
 import httpx
 
-from octop.infra.setup.password_file import WIZARD_FILE_NAME, read_password
+from octop.infra.setup.password_file import read_password
 
 # Meets ``validate_password_policy`` (letter + digit, length ≥ 8).
 TEST_PASSWORD = "TestPass12"
 
 
-def _wizard_password_home(home: Path) -> Path:
-    """Resolve wizard password dir: file lives at ``~/octop-login.txt``, not under ``~/.octop/``."""
-    for cand in (home, home.parent, Path.home()):
-        if (cand / WIZARD_FILE_NAME).exists():
-            return cand
-    return home
-
-
 async def wizard_token(client: httpx.AsyncClient, home: Path) -> str:
-    pw = read_password(_wizard_password_home(home))
+    pw = read_password(home)
     assert pw is not None
     r = await client.post("/api/setup/verify-password", json={"password": pw})
     r.raise_for_status()
@@ -37,7 +29,7 @@ async def bootstrap_admin(
     password: str = TEST_PASSWORD,
 ) -> httpx.Response:
     """Run verify-password → initial-admin → finish (creates default ``main`` agent)."""
-    pw = read_password(_wizard_password_home(home))
+    pw = read_password(home)
     assert pw is not None, "wizard password file missing"
     tok_resp = await client.post("/api/setup/verify-password", json={"password": pw})
     tok = tok_resp.json()["wizard_token"]

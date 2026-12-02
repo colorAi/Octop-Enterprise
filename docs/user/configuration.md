@@ -1,10 +1,6 @@
 # Configuration
 
-> For Octop Enterprise deployment (PostgreSQL, communication, devices and isolation), use the [enterprise deployment and recovery guide](../../docker/enterprise/README_EN.md). This document covers general application configuration; single-process descriptions apply to base mode.
-
-In base mode, Octop stores its state under `~/.octop/`. Enterprise mode
-uses PostgreSQL for control-plane data and retains local files as configured. The directory is created
-on first server start (or by `octop init` / `octop run`).
+Octop Enterprise uses PostgreSQL for the control plane. The server keeps configuration, secrets and service files under `OCTOP_HOME` (default `~/.octop/`). For installation and recovery, follow the [enterprise deployment guide](../../docker/enterprise/README_EN.md).
 
 ## Filesystem layout
 
@@ -12,12 +8,10 @@ on first server start (or by `octop init` / `octop run`).
 ~/.octop/
 ├── config.json              # process-level settings (host, port, CORS, DB, TLS, …)
 ├── env                      # optional dotenv (OCTOP_DATABASE_*, API keys, …); loaded at server start
-├── octop.db                 # SQLite — users, agents, providers, sessions, audit
 ├── cli_state.json           # pinned acting user and default agent (no CLI login token)
-├── repl_history             # readline-style history for `octop chats repl`
 ├── secrets/
 │   └── jwt_secret           # 32-byte random; rotate with `octop admin rotate-jwt-secret`
-├── agents/<agent_id>/       # per-agent workspace (LangGraph state, attachments, …)
+├── agents/<agent_id>/       # per-expert service files
 ├── plugins/                 # installed third-party plugins
 ├── ssl/                     # self-signed certs when `octop run --ssl` is used without --cert/--key
 ├── logs/                    # rotating log files (when `octop service start` writes a logfile)
@@ -28,34 +22,7 @@ on first server start (or by `octop init` / `octop run`).
 (`OctopServer.start` → `apply_env_file`). Dashboard **Application Settings → Environment
 Variables** writes this file. Saving **replaces** the file and drops removed
 keys from the process environment (host/systemd keys that were never in the
-file are left alone). The following environment inheritance rules describe base
-mode. Enterprise Docker isolation filters host variables and disables host tools;
-the employee local runtime runs on the employee computer instead. See
-[employee isolation](employee-isolation.md) and the [employee guide](enterprise-client_EN.md).
-
-In base mode:
-
-- **Local shell** — live process env (including this file) plus the agent's
-  workspace `.env` (workspace wins on the same key; `OCTOP_*` / `HOME` / `USER`
-  cannot be overridden from `.env`). New agents store that file at
-  `{workspace}/.octop/.env`; existing agents keep `{workspace}/.env` when
-  their stored internal system-files prefix uses the legacy layout. Remote
-  object-store workspaces are not read from the host path — Octop/harness
-  also reads `.env` through the agent backend on each execute. Octop also
-  injects `OCTOP_AGENT_ID`, `OCTOP_AUTH_DIR` (under `{workspace}/.octop/auth`
-  for new agents; legacy agents keep `{workspace}/.octop-auth`),
-  and `OCTOP_HOME` into shell/sandbox env.
-- **Docker sandbox** — re-reads `~/.octop/env` on execute, plus workspace `.env`
-  and a minimal `PATH` (not the full host environment). Admin `PATH`/`HOME`
-  cannot override the container toolchain; workspace `.env` may set `PATH`.
-- **Web search tools** (Tavily, Brave, …) register at agent start from process
-  env. Put search API keys in the global file, not only in an agent's `.env`.
-  Changing search keys triggers a background agent reload; other keys take
-  effect on the next execute without reload.
-
-Per-agent secrets belong in `{workspace}/.env` or, for new agents,
-`{workspace}/.octop/.env` (also writable via the `write_env_file` tool).
-That file is excluded from published-expert snapshots.
+file are left alone). Personal file operations and commands run in the employee’s selected desktop project. Server-side expert workspace content is isolated by expert in PostgreSQL. See [employee isolation](employee-isolation.md) and the [employee guide](enterprise-client_EN.md).
 
 The root can be overridden with `OCTOP_HOME` (absolute path). Most
 sub-paths are exposed as properties on `PathLayout` in
@@ -81,25 +48,13 @@ on each start. Schema (`OctopConfig` in `octop/config.py`):
   "require_setup_password": true,
   "max_upload_mb": 100,
   "database": {
-    "driver": "sqlite",
-    "sqlite_path": "octop.db",
+    "driver": "postgresql",
     "host": "127.0.0.1",
     "port": 5432,
     "database": "octop",
     "user": "octop",
     "password": null,
     "url": null
-  },
-  "tls": {
-    "enabled": false,
-    "mode": "",
-    "domains": [],
-    "cert_file": "",
-    "key_file": "",
-    "issued_at": "",
-    "expires_at": "",
-    "acme_staging": false,
-    "http_port": 80
   }
 }
 ```
@@ -164,8 +119,7 @@ Each variable, when set, takes precedence over the matching key in
 | `OCTOP_REQUIRE_SETUP_PASSWORD` | bool | `true` | Require wizard password during initial setup |
 | `OCTOP_MAX_UPLOAD_MB` | int | `100` | Max upload size in MiB for chat attachments, IM inbound, and knowledge documents (1–1024) |
 | `OCTOP_DATABASE_URL` | string | empty | Full DSN — overrides the `OCTOP_DATABASE_*` fields below |
-| `OCTOP_DATABASE_DRIVER` | `sqlite` \| `postgresql` | `sqlite` | Storage backend |
-| `OCTOP_DATABASE_SQLITE_PATH` | path | `octop.db` | SQLite file path (relative to `OCTOP_HOME` unless absolute) |
+| `OCTOP_DATABASE_DRIVER` | `postgresql` | Set on the server | Control-plane database |
 | `OCTOP_DATABASE_HOST` | string | `127.0.0.1` | PostgreSQL host (when `driver=postgresql`) |
 | `OCTOP_DATABASE_PORT` | int | `5432` | PostgreSQL port |
 | `OCTOP_DATABASE_NAME` | string | `octop` | PostgreSQL database name |
@@ -184,46 +138,19 @@ remains in effect. `database_env_configured()` returns `True` when any
 `OCTOP_DATABASE_*` is set, which lets `OctopServer.start()` pick the
 configured backend at boot.
 
-**Docker Compose:** put `OCTOP_DATABASE_*` in `docker/.env` *and* ensure
-they are listed under `environment:` in `docker/docker-compose.yml`
-(Compose uses `.env` for interpolation only; unset keys do not enter the
-container). Writing the same keys to the mounted `~/.octop/env` also works.
+For Compose deployments, set the database connection in the [enterprise deployment configuration](../../docker/enterprise/README_EN.md).
 
-### Agent memory vs control plane
+### Expert storage
 
-Control-plane `database` and agent memory are separate layers. Defaults:
-
-- Control plane SQLite → agent memory stays `{workspace}/memory.sqlite`
-  (or `{workspace}/.octop/memory.sqlite` for new agents).
-- Control plane PostgreSQL → agent memory **defaults to the same DSN**
-  (octop-memory per-agent PG schema `agent_<id>`). Runtime also needs
-  ``langgraph-checkpoint-postgres`` (pulled in via
-  ``octop-memory[langgraph-postgres]``) so LangGraph checkpoints work.
-  To keep file memory while the control plane is PG, set on the agent:
-
-```json
-"memory": { "backend": { "type": "sqlite" } }
-```
-
-Or point at another DSN with `"type": "postgres", "dsn": "…"`. There is
-no automatic SQLite→PG memory data migration.
-
-PostgreSQL **extensions** (e.g. `vector`) are instance-level ops, not
-control-plane migrations. Local compose enables `vector` via
-`docker/postgres/init-vector.sql`; managed databases need a DBA /
-provider toggle. See [ADR 002](../developer/adr/002-database-backends.md).
+The server stores each expert’s workspace in PostgreSQL. The desktop client also keeps local task checkpoints and works with files in the employee’s selected project folder.
 
 ## First-boot wizard
 
-The first request to a fresh install lands on the setup page. Greenfield
-SQLite installs **defer** opening the control-plane DB until the database
-step; password verification works without a pool. The modern flow uses
-`/api/setup/*`:
+Prepare a fresh PostgreSQL database and data directory for the installation. When using the setup wizard, complete these steps in order.
 
 1. `POST /api/setup/begin` (or `POST /api/setup/verify-password` when
    `require_setup_password=true`) — issues a short-lived wizard token.
-2. `POST /api/setup/test-database` / `POST /api/setup/database` — choose
-   SQLite or PostgreSQL, probe, persist `config.json`, bind pool + migrate.
+2. `POST /api/setup/test-database` / `POST /api/setup/database` — test and bind the PostgreSQL database.
 3. `POST /api/setup/initial-admin` — creates the seed admin (requires DB).
 4. `POST /api/setup/test-provider` — pings an optional provider draft.
 5. `POST /api/setup/finish` — bootstraps default `main` agent and unlocks
@@ -251,7 +178,7 @@ Rotation invalidates every outstanding access token immediately. The
 old secret is overwritten in place — no zero-downtime rotation today.
 
 Per-agent provider credentials (e.g. API keys) live in the control-plane
-`providers` table (SQLite or PostgreSQL) and are surfaced through
+PostgreSQL `providers` table and are surfaced through
 `infra/connectors/credential_crypto.py` for connector OAuth flows.
 
 ## Optional segmented history archive

@@ -1,0 +1,23 @@
+# Slim dependencies for the autonomous enterprise desktop worker (``octop-client-runtime``).
+# Excludes server frameworks, DB drivers, browser automation, and personal IM packages.
+# ``package.sh --client-only`` constrains all packages shared with ``uv.lock`` to exact
+# locked versions (including ``numpy``); client-only packages absent from ``uv.lock`` are
+# pinned explicitly here so builds stay reproducible across machines and dates.
+langgraph>=0.3
+langgraph-checkpoint>=2.0
+langgraph-checkpoint-sqlite>=2.0
+langchain-core>=0.3
+aiosqlite>=0.20
+httpx>=0.28
+pydantic>=2.7
+pyyaml>=6.0
+truststore>=0.10
+certifi>=2024.0
+typing-extensions>=4.12
+openpyxl>=3.1
+python-docx>=1.1
+python-pptx>=1.0
+pypdf>=5.0
+pillow>=10.0
+pandas==3.1.1
+pywin32; sys_platform == "win32"

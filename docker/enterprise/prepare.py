@@ -7,23 +7,29 @@ import argparse
 import os
 import secrets
 from pathlib import Path
+from uuid import uuid4
 
 
-def prepare(data: Path, env_file: Path, socket: Path) -> None:
+def prepare(data: Path, env_file: Path) -> None:
     data = data.resolve()
     if env_file.exists() or (data.exists() and any(data.iterdir())):
         raise SystemExit(
             "Use empty data and a new env file; existing deployments must retain their keys"
         )
-    if any(c in str(data) + str(socket) for c in '\n\r$"'):
+    if any(c in str(data) for c in '\n\r$"'):
         raise SystemExit("Paths must not contain newlines, dollar signs or quotes")
-    gid = socket.stat().st_gid
     data.mkdir(parents=True, mode=0o700, exist_ok=True)
     for name in ("app", "media", "secrets", "postgres"):
         folder = data / name
         folder.mkdir(mode=0o700)
         if os.geteuid() == 0 and name != "postgres":
             os.chown(folder, 1000, 1000)
+    installation = uuid4()
+    identity = str(installation)
+    for name in ("postgres", "app", "media"):
+        marker = data / name / "enterprise-installation-id"
+        marker.write_text(identity + "\n", encoding="ascii")
+        marker.chmod(0o444)
     for name in ("im_identity", "im_cursor"):
         path = data / "secrets" / name
         with path.open("x") as stream:
@@ -33,9 +39,10 @@ def prepare(data: Path, env_file: Path, socket: Path) -> None:
             os.chown(path, 1000, 1000)
     values = {
         "OCTOP_DATA_ROOT": str(data),
-        "OCTOP_DOCKER_SOCKET": str(socket),
-        "OCTOP_DOCKER_GID": str(gid),
+        "OCTOP_INSTALLATION_ID": identity,
+        "COMPOSE_PROJECT_NAME": f"octop-enterprise-{identity}",
         "OCTOP_BIND_ADDRESS": "127.0.0.1",
+        "OCTOP_PROXY_NET_PREFIX": f"10.{installation.bytes[0]}.{installation.bytes[1]}",
         "OCTOP_PG_BOOTSTRAP_PASSWORD": secrets.token_hex(32),
         "OCTOP_APP_PASSWORD": secrets.token_hex(32),
         "IM_APP_PASSWORD": secrets.token_hex(32),
@@ -59,6 +66,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--env", type=Path, required=True)
-    parser.add_argument("--socket", type=Path, default=Path("/var/run/docker.sock"))
     args = parser.parse_args()
-    prepare(args.data, args.env, args.socket)
+    prepare(args.data, args.env)

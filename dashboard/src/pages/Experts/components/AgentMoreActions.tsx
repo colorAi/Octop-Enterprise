@@ -2,12 +2,10 @@ import { Dropdown, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
   Bot,
-  Brain,
   MoreHorizontal,
   Notebook,
   Puzzle,
   Sparkles,
-  Waypoints,
   Wrench,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -18,9 +16,7 @@ interface AgentMoreActionsProps {
   onSubagents: () => void;
   onTools: () => void;
   onPlugins: () => void;
-  onMbti: () => void;
   onMemory: () => void;
-  onChannels: () => void;
 }
 
 /** Overflow menu for expert catalog actions (skills / subagents / …). */
@@ -30,9 +26,7 @@ export default function AgentMoreActions({
   onSubagents,
   onTools,
   onPlugins,
-  onMbti,
   onMemory,
-  onChannels,
 }: AgentMoreActionsProps) {
   const { t } = useTranslation();
 
@@ -62,22 +56,10 @@ export default function AgentMoreActions({
       onClick: onPlugins,
     },
     {
-      key: "mbti",
-      icon: <Brain size={14} />,
-      label: t("experts.mbtiBtn"),
-      onClick: onMbti,
-    },
-    {
       key: "memory",
       icon: <Notebook size={14} />,
       label: t("experts.memoryBtn"),
       onClick: onMemory,
-    },
-    {
-      key: "channels",
-      icon: <Waypoints size={14} />,
-      label: t("experts.channelsBtn"),
-      onClick: onChannels,
     },
   ];
 

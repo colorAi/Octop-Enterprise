@@ -19,7 +19,6 @@ interface ChatDockPanelsProps {
   onCloseTab: (id: DockTabId) => void;
   onOpenFile: (path: string, agentId?: string | null) => void;
   browserEnvironment: DisplayEnvironment;
-  bridgeConnectionId?: string | null;
   threadId?: string | null;
   isStreamingTurn?: boolean;
   onModeChange: (mode: PanelMode) => void;
@@ -32,10 +31,10 @@ interface ChatDockPanelsProps {
 }
 
 /**
- * Single chat dock host (file list / files / browser / terminal).
+ * Single chat dock host (file list / files / browser).
  *
  * One React tree for all layout modes so switching bottom ↔ right ↔ popup
- * does not remount TerminalPage / BrowserWorkspace. Placement is CSS/flex on
+ * does not remount the browser. Placement is CSS/flex on
  * the chat page; popup geometry stays inside ChatDockPanelShell.
  *
  * Like Workbench keep-alive: once tabs exist, the panel stays mounted while
@@ -56,7 +55,6 @@ export default function ChatDockPanels({
   onCloseTab,
   onOpenFile,
   browserEnvironment,
-  bridgeConnectionId = null,
   threadId = null,
   isStreamingTurn = false,
   onModeChange,
@@ -95,10 +93,8 @@ export default function ChatDockPanels({
       onCloseTab={onCloseTab}
       onOpenFile={onOpenFile}
       browserEnvironment={browserEnvironment}
-      bridgeConnectionId={bridgeConnectionId}
       threadId={threadId}
       isStreamingTurn={isStreamingTurn}
-      surfaceVisible={visible}
       addTab={addTab}
     />
   );

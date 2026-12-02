@@ -11,6 +11,7 @@ Without the env var these tests are skipped — default CI stays SQLite-only.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import uuid
@@ -246,7 +247,8 @@ def test_pg_backup_roundtrip(tmp_path: Path) -> None:
         user=str(payload["user"]),
         password=str(payload["password"]),
     )
-    pool = PostgresPool(conninfo)
+    layout = PathLayout(tmp_path / ".octop")
+    pool = PostgresPool(conninfo, installation_home=layout.root)
     try:
         _reset_public_schema(pool)
         run_migrations(pool)
@@ -254,8 +256,6 @@ def test_pg_backup_roundtrip(tmp_path: Path) -> None:
         username = f"pg_bak_{uuid.uuid4().hex[:8]}"
         repo.create(username=username, password_hash="x", role="user")
 
-        layout = PathLayout(tmp_path / ".octop")
-        layout.root.mkdir(parents=True, exist_ok=True)
         layout.config.write_text('{"port": 8088}', encoding="utf-8")
 
         class Row:
@@ -271,6 +271,30 @@ def test_pg_backup_roundtrip(tmp_path: Path) -> None:
             dest=archive,
         )
 
+        import io
+        import tarfile
+
+        from octop.infra.errors import ErrorCode, OctopError
+
+        for field, value, code in (
+            ("octop_version", "1.0.1b5", ErrorCode.BACKUP_SCHEMA_INCOMPATIBLE),
+            ("installation_id", str(uuid.uuid4()), ErrorCode.INSTALLATION_MISMATCH),
+        ):
+            mismatched = tmp_path / f"{field}.tar.gz"
+            with tarfile.open(archive) as source, tarfile.open(mismatched, "w:gz") as target:
+                for member in source:
+                    data = source.extractfile(member) if member.isfile() else None
+                    if member.name == "manifest.json":
+                        assert data is not None
+                        manifest = json.load(data)
+                        manifest[field] = value
+                        raw = json.dumps(manifest).encode()
+                        member.size = len(raw)
+                        data = io.BytesIO(raw)
+                    target.addfile(member, data)
+            with pytest.raises(OctopError) as exc:
+                restore_system_backup(mismatched, paths=layout, pool=pool, db_config=db_config)
+            assert exc.value.code == code and repo.get_by_username(username) is not None
         _reset_public_schema(pool)
         run_migrations(pool)
         result = restore_system_backup(
@@ -321,7 +345,7 @@ async def test_setup_database_postgresql_bind(tmp_octop_home: Path) -> None:
         assert status.json()["database_bound"] is True
         assert status.json()["database_driver"] == "postgresql"
 
-        pw = read_password(tmp_octop_home.parent)
+        pw = read_password(tmp_octop_home)
         assert pw is not None
         verified = await client.post("/api/setup/verify-password", json={"password": pw})
         assert verified.status_code == 200, verified.text

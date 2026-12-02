@@ -21,6 +21,7 @@ BACKEND_TESTS = [
     "tests/unit/agents/test_media_openai.py",
     "tests/unit/api/test_enterprise_health.py",
     "tests/unit/communication",
+    "tests/unit/enterprise/test_batch3_engine_and_client.py",
     "desktop/tests/test_package_company.py",
 ]
 FRONTEND_TESTS = [
@@ -64,12 +65,12 @@ def check_manifests(root: Path) -> None:
                 "shell_version",
                 "source_commit",
                 "python_source_sha256",
-                "harness_version",
+                "engine_version",
                 "device_protocol_version",
                 "company_protocol_version",
             )
         )
-        if identity[0] != identity[1] or identity[4:] != ("1.0.3", 2, 1):
+        if identity[0] != identity[1] or identity[4:] != ("1.1.0", 2, 1):
             raise ValueError(f"Incompatible release manifest: {path}")
         for key in ("octop_version", "source_commit", "python_source_sha256"):
             if record[key] != expected_release[key]:
@@ -120,20 +121,22 @@ def main() -> None:
             ROOT / "services/communication",
         )
     if args.section in ("all", "packaging"):
-        run(
-            [
-                "uv",
-                "run",
-                "ruff",
-                "check",
-                "desktop/package-company.py",
-                "desktop/portable/verify_company_runtime.py",
-                "desktop/tests/test_package_company.py",
-                "docker/enterprise",
-                "tools/check_enterprise.py",
-            ]
-        )
-        run(["uv", "run", "pytest", "-q", "desktop/tests/test_package_company.py"])
+        packaging_tests = [
+            "desktop/tests/test_package_company.py",
+            "desktop/tests/test_portable_packaging.py",
+        ]
+        packaging_paths = [
+            "desktop/package-company.py",
+            "desktop/portable/prune_client_packages.py",
+            "desktop/portable/verify_company_runtime.py",
+            "desktop/portable/vendor_wheels.py",
+            *packaging_tests,
+            "docker/enterprise",
+            "tools/check_enterprise.py",
+        ]
+        run(["uv", "run", "ruff", "check", *packaging_paths])
+        run(["uv", "run", "ruff", "format", "--check", *packaging_paths])
+        run(["uv", "run", "pytest", "-q", *packaging_tests])
     if args.manifest_dir:
         check_manifests(args.manifest_dir)
     else:

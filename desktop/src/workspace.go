@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"octop.desktop/internal/company"
+	"octop.desktop/internal/companyprojects"
 )
 
 const workspaceEventPrefix = "desktop:workspace:"
@@ -30,32 +31,32 @@ func directorySelection(path string, err error) (string, error) {
 
 // Persist only the native folder choice, scoped to the authenticated server and
 // owner. Device credentials and grant IDs are freshly issued for every session.
-func workspaceSettingsPath(base string, owner int64) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", base, owner)))
+func workspaceSettingsPath(base string, owner int64, installation string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s", base, owner, installation)))
 	return filepath.Join(octopHome(), "workspaces", hex.EncodeToString(sum[:])+".json")
 }
 
-func readWorkspace(base string, owner int64) string {
+func readWorkspace(base string, owner int64, installation string) string {
 	var saved struct {
 		Path string `json:"path"`
 	}
-	data, err := os.ReadFile(workspaceSettingsPath(base, owner))
+	data, err := os.ReadFile(workspaceSettingsPath(base, owner, installation))
 	if err != nil || json.Unmarshal(data, &saved) != nil {
 		return ""
 	}
 	return saved.Path
 }
 
-func workspaceRuntimeAuthorized(base string, owner int64) bool {
+func workspaceRuntimeAuthorized(base string, owner int64, installation string) bool {
 	var saved struct {
 		RuntimeAuthorized bool `json:"runtime_authorized"`
 	}
-	data, err := os.ReadFile(workspaceSettingsPath(base, owner))
+	data, err := os.ReadFile(workspaceSettingsPath(base, owner, installation))
 	return err == nil && json.Unmarshal(data, &saved) == nil && saved.RuntimeAuthorized
 }
 
-func saveWorkspace(base string, owner int64, path string) error {
-	name := workspaceSettingsPath(base, owner)
+func saveWorkspace(base string, owner int64, installation, path string) error {
+	name := workspaceSettingsPath(base, owner, installation)
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
@@ -66,49 +67,31 @@ func saveWorkspace(base string, owner int64, path string) error {
 	return os.WriteFile(name, data, 0o600)
 }
 
-// Keep each company's account separate, including when several employees use
-// the same Windows login. The project never contains the client's private data.
-func createDefaultWorkspace(installDir, home, platform, scope string) (string, error) {
-	candidates := []string{}
-	if platform == "windows" && installDir != "" {
-		candidates = append(candidates, filepath.Join(installDir, "Workspace", scope))
+// Read b5 consent only for this account. New installations choose their first
+// project in the native dialog. A migrated grant belongs to the project catalog.
+func (a *App) readLegacyWorkspaceLocked(base string, owner int64, installation string) error {
+	path := readWorkspace(base, owner, installation)
+	if path == "" {
+		return nil
 	}
-	if home != "" {
-		candidates = append(candidates, filepath.Join(home, "Octop Workspace", scope))
-	}
-	for _, folder := range candidates {
-		if err := os.MkdirAll(folder, 0o700); err != nil {
-			continue
-		}
-		probe, err := os.CreateTemp(folder, ".octop-write-check-*")
-		if err != nil {
-			continue
-		}
-		probe.Close()
-		os.Remove(probe.Name())
-		return folder, nil
-	}
-	return "", errors.New("directory_unavailable")
-}
-
-func savedOrDefaultWorkspace(base string, owner int64) (string, error) {
-	name := workspaceSettingsPath(base, owner)
-	if _, err := os.Stat(name); !os.IsNotExist(err) {
-		// An explicit clear stays cleared; unavailable saved folders are not
-		// silently replaced on reconnect.
-		return readWorkspace(base, owner), err
-	}
-	executable, _ := os.Executable()
-	home, _ := os.UserHomeDir()
-	scope := strings.TrimSuffix(filepath.Base(name), ".json")[:12]
-	folder, err := createDefaultWorkspace(filepath.Dir(executable), home, runtime.GOOS, scope)
+	store, err := companyprojects.Open(filepath.Join(companyStateDir(base, owner, installation), "projects.json"))
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := saveWorkspace(base, owner, folder); err != nil {
-		return "", errors.New("save_failed")
+	if store.Snapshot().LegacyGrantMigrated {
+		return nil
 	}
-	return folder, nil
+	a.workspacePath = path
+	if !workspaceRuntimeAuthorized(base, owner, installation) {
+		a.workspaceError = "runtime_authorization_required"
+	} else if root, err := filepath.EvalSymlinks(path); err != nil {
+		a.workspaceError = "directory_unavailable"
+	} else if info, err := os.Stat(root); err != nil || !info.IsDir() || validateProjectDestination(root) != nil {
+		a.workspaceError = "directory_unavailable"
+	} else {
+		a.workspacePath = root
+	}
+	return nil
 }
 
 type workspaceState struct {
@@ -187,6 +170,10 @@ func (a *App) performWorkspaceAction(nonce, base, action, code string) error {
 		a.companyMu.Unlock()
 		return errors.New("session_changed")
 	}
+	if (action == "choose" || action == "clear") && (!a.projectCapabilitiesKnown || a.projectSupported) {
+		a.companyMu.Unlock()
+		return errors.New("project_runtime_required")
+	}
 	client := a.company
 	if action == "disconnect" || action == "pair" {
 		a.stopCompanyRuntimeLocked()
@@ -215,21 +202,7 @@ func (a *App) performWorkspaceAction(nonce, base, action, code string) error {
 			client.Close(true)
 			return errors.New("session_changed")
 		}
-		path, err := savedOrDefaultWorkspace(base, client.Status().OwnerUserID)
-		a.workspacePath = path
-		if err != nil {
-			a.workspaceError = err.Error()
-		} else if path != "" && !workspaceRuntimeAuthorized(base, client.Status().OwnerUserID) {
-			a.workspaceError = "runtime_authorization_required"
-		} else if path != "" {
-			grant, err := client.AddGrant(ctx, path, true, true)
-			if err != nil {
-				a.workspaceError = "directory_unavailable"
-			} else {
-				a.workspaceGrant = &grant
-			}
-		}
-		return nil
+		return a.readLegacyWorkspaceLocked(base, client.Status().OwnerUserID, client.Status().InstallationID)
 	}
 	if client.Status().State != "online" {
 		return errors.New("device_offline")
@@ -254,6 +227,9 @@ func (a *App) performWorkspaceAction(nonce, base, action, code string) error {
 	if a.company != client || a.workspaceNonce != nonce {
 		return errors.New("session_changed")
 	}
+	if !a.projectCapabilitiesKnown || a.projectSupported {
+		return errors.New("project_runtime_required")
+	}
 	if client.Status().State != "online" {
 		return errors.New("device_offline")
 	}
@@ -268,7 +244,7 @@ func (a *App) performWorkspaceAction(nonce, base, action, code string) error {
 		}
 		grant = &g
 	}
-	if err := saveWorkspace(base, client.Status().OwnerUserID, path); err != nil {
+	if err := saveWorkspace(base, client.Status().OwnerUserID, client.Status().InstallationID, path); err != nil {
 		if grant != nil {
 			_ = client.RevokeGrant(ctx, grant.ID)
 		}

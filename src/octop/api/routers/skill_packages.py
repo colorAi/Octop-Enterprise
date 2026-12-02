@@ -10,6 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 
+from octop.api.common.skillhub import require_public_skillhub, require_public_skillhub_for_url
 from octop.api.deps import get_server, require_permission
 from octop.infra.agents.experts.skillhub_market import (
     SkillHubMarketError,
@@ -276,8 +277,10 @@ async def list_skill_packages(
 async def package_hub_search(
     q: str = "",
     limit: int = 50,
-    _user: User = Depends(require_permission("skill_packages")),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(require_permission("skill_packages")),
 ) -> list[dict[str, Any]]:
+    require_public_skillhub(server, user)
     from fastapi import HTTPException  # noqa: PLC0415
 
     from octop.infra.skills.skillhub_market import (  # noqa: PLC0415
@@ -296,8 +299,10 @@ async def package_hub_search(
 @router.get("/hub/rankings", summary="SkillHub rankings for installing into packages")
 async def package_hub_rankings(
     type: str = "all",
-    _user: User = Depends(require_permission("skill_packages")),
+    server: OctopServer = Depends(get_server),
+    user: User = Depends(require_permission("skill_packages")),
 ) -> dict[str, Any]:
+    require_public_skillhub(server, user)
     from fastapi import HTTPException  # noqa: PLC0415
 
     from octop.infra.skills.skillhub_market import (  # noqa: PLC0415
@@ -349,6 +354,7 @@ async def create_from_skillhub(
     server: OctopServer = Depends(get_server),
     user: User = Depends(require_permission("skill_packages")),
 ) -> dict[str, Any]:
+    require_public_skillhub(server, user)
     store = _store(server)
     try:
         result = await asyncio.to_thread(
@@ -617,6 +623,7 @@ async def import_package_skill(
     bundle_url = body.bundle_url.strip()
     if not bundle_url:
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, "bundle_url is required")
+    require_public_skillhub_for_url(server, user, bundle_url)
     if not is_supported_skill_url(bundle_url):
         raise OctopError.localized(ErrorCode.SKILL_IMPORT_UNSUPPORTED_URL, locale)
 
@@ -678,6 +685,7 @@ async def hub_install_package_skill(
     server: OctopServer = Depends(get_server),
     user: User = Depends(require_permission("skill_packages")),
 ) -> dict[str, Any]:
+    require_public_skillhub(server, user)
     from fastapi import HTTPException  # noqa: PLC0415
 
     from octop.infra.skills.install import (  # noqa: PLC0415

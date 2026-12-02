@@ -6,7 +6,7 @@ import json
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from octop.infra.company_runtime.ui_stream import project_ui_chunk
+from octop.infra.company_runtime.ui_stream import InterruptedOutput, project_ui_chunk
 
 
 @pytest.mark.parametrize("kind", ["state_update", "state_snapshot"])
@@ -80,3 +80,13 @@ def test_empty_or_non_message_state_needs_no_ui_event():
         )
         is None
     )
+
+
+def test_partial_never_duplicates_a_checkpoint_or_an_earlier_model_attempt():
+    partial = InterruptedOutput()
+    partial.observe({"type": "token", "content": "already saved", "message_id": "a"})
+    assert partial.remaining([AIMessage(id="a", content="already saved")]) == []
+    partial.observe({"type": "token", "content": "new attempt", "message_id": "b"})
+    assert partial.remaining([]) == [{"type": "text", "text": "new attempt"}]
+    partial.observe({"type": "tool_result"})
+    assert partial.remaining([]) == []

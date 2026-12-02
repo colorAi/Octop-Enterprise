@@ -230,12 +230,6 @@ export default function OctopAgentsPage() {
           ),
       },
       {
-        title: t("adminAgents.columns.persona"),
-        dataIndex: "persona_mbti",
-        width: 88,
-        render: (value: string | null) => <Tag>{value || "default"}</Tag>,
-      },
-      {
         title: t("adminAgents.columns.state"),
         dataIndex: "state",
         width: 110,

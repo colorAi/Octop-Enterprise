@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from octop.config import OctopConfig
 from octop.infra.agents.manager import AgentCreateSpec, validate_custom_agent_id
 from octop.infra.errors import ErrorCode, OctopError
 
@@ -58,9 +59,17 @@ def _make_manager(*, existing_agent_ids: set[str]):
         raise WorkspaceReached(agent_id)
 
     mgr = object.__new__(manager_mod.AgentManager)
+    mgr._config = OctopConfig()
     mgr._repos = SimpleNamespace(
         agent_repo=SimpleNamespace(get=repo_get),
         user_policy_repo=SimpleNamespace(get=lambda *args, **kwargs: None),
+        user_repo=SimpleNamespace(
+            get=lambda uid: SimpleNamespace(id=uid, role="admin", disabled=False)
+        ),
+        expert_assignment_repo=SimpleNamespace(
+            instance=lambda aid: None,
+            state=lambda uid: None,
+        ),
     )
     mgr._paths = SimpleNamespace(ensure_agent_workspace=ensure_workspace)
     mgr._lock = asyncio.Lock()

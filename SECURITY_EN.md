@@ -14,7 +14,7 @@ This project sets no fixed response or fix deadline; supported versions and main
 
 ## Deployment boundaries
 
-- The enterprise control plane holds model credentials and Docker management capability; it is for trusted administrators only.
+- The enterprise control plane holds model credentials and account/grant administration; it is for trusted administrators only, and the server does not mount `/var/run/docker.sock` by default.
 - Employee local terminal and Python use the system account's permissions; the working folder is not a sandbox.
 - Protect administrator passwords, session credentials, database passwords and communication signing keys; use HTTPS for production entry points.
 - Backups may contain credentials, sessions and business files; require access control and encryption off-host.

@@ -13,6 +13,7 @@ import {
   type DesktopProjectState,
   type ProjectFileScope,
 } from "../api/desktopProjects";
+import { openWorkspaceSettings } from "../api/desktopWorkspace";
 import { useDesktopWorkspace } from "./DesktopWorkspaceContext";
 
 interface ProjectsContext {
@@ -76,6 +77,8 @@ export function DesktopProjectsProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     apply(null);
+    setBusy(false);
+    setError("");
     return () => {
       invalidate();
       setDesktopProjectSnapshot(null);
@@ -117,7 +120,11 @@ export function DesktopProjectsProvider({ children }: { children: ReactNode }) {
       } = {},
     ) => {
       const bridge = window.__octopRuntime?.projects;
-      if (!bridge || !online) return null;
+      if (!bridge) return null;
+      if (!online) {
+        if (action === "choose") openWorkspaceSettings();
+        return null;
+      }
       if (action === "sync" && !bridge.sync) return null;
       const request = ++sequence.current;
       setBusy(true);

@@ -607,6 +607,33 @@ async def test_ws_emits_error_frame_on_exception(env: Any) -> None:
     assert chunks[-1]["type"] == "error"
 
 
+async def test_enterprise_web_and_external_im_leave_personal_execution_to_the_desktop(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from octop_gateway.models import InboundMessage, TextContent
+
+    c, srv, _, alice_auth, _, aid = env
+    monkeypatch.setenv("OCTOP_AGENT_ISOLATION", "containerless")
+    with pytest.raises(WebSocketDisconnect) as refused:
+        async with _chat_ws(c, aid, alice_auth):
+            pass
+    assert refused.value.code == 4003
+    assert refused.value.reason == "PERSONAL_EXPERT_DESKTOP_ONLY"
+    message = InboundMessage(
+        channel_id="offline-adapter",
+        channel_type="feishu",
+        tenant_id=aid,
+        content=[TextContent(text="local fixture")],
+    )
+    with pytest.raises(OctopError) as blocked:
+        _ = [event async for event in srv.app_runtime.gateway.processor(message)]
+    assert blocked.value.code is ErrorCode.PERSONAL_EXPERT_DESKTOP_ONLY
+    assert (await c.get(f"/api/agents/{aid}/threads", headers=alice_auth)).json() == []
+    thread = await c.post(f"/api/agents/{aid}/threads", headers=alice_auth)
+    assert thread.status_code == 201
+    assert thread.json()["thread_id"]
+
+
 async def test_ws_bad_agent_rejected(env: Any) -> None:
     c, _srv, _fake, alice_auth, _bob_auth, _aid = env
     with pytest.raises(WebSocketDisconnect):

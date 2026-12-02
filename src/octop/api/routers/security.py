@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import get_server, require_permission
 from octop.i18n.domains.tools import hitl_tool_catalog
-from octop.infra.db.repos.audit import ACTOR_ADMIN
 
 router = APIRouter()
 
@@ -53,7 +52,7 @@ async def get_security_policy(
 @router.put("", summary="Update global security policy")
 async def put_security_policy(
     body: SecurityPolicyBody,
-    _: Any = Depends(require_permission("security")),
+    actor: Any = Depends(require_permission("security")),
     server: Any = Depends(get_server),
 ) -> SecurityPolicyResponse:
     current = server.app_runtime.agent_registry.security.load().to_dict()
@@ -70,7 +69,7 @@ async def put_security_policy(
         payload["tool_guard"] = {**current.get("tool_guard", {}), **body.tool_guard}
     policy = server.app_runtime.agent_registry.save_security(payload)
     server.services.audit_repo.write(
-        actor=ACTOR_ADMIN,
+        actor=actor.username,
         action="security.policy.update",
         target="global",
     )
@@ -152,7 +151,7 @@ async def get_tool_guard_rules_raw(
 @router.put("/tool-guard/rules/raw", summary="Save command guard rules YAML")
 async def put_tool_guard_rules_raw(
     body: ToolGuardRulesRawBody,
-    _: Any = Depends(require_permission("security")),
+    actor: Any = Depends(require_permission("security")),
     server: Any = Depends(get_server),
 ) -> ToolGuardRulesSaveResponse:
     store = _rules_store(server)
@@ -162,7 +161,7 @@ async def put_tool_guard_rules_raw(
         raise HTTPException(status_code=400, detail={"errors": errors})
     registry.reload_octop_harnesss()
     server.services.audit_repo.write(
-        actor=ACTOR_ADMIN,
+        actor=actor.username,
         action="security.tool_guard_rules.update",
         target=store.display_path(),
         payload=f"rules={count}",
@@ -172,7 +171,7 @@ async def put_tool_guard_rules_raw(
 
 @router.post("/tool-guard/rules/reset", summary="Reset command guard rules to shipped defaults")
 async def post_tool_guard_rules_reset(
-    _: Any = Depends(require_permission("security")),
+    actor: Any = Depends(require_permission("security")),
     server: Any = Depends(get_server),
 ) -> ToolGuardRulesRawResponse:
     store = _rules_store(server)
@@ -180,7 +179,7 @@ async def post_tool_guard_rules_reset(
     content = store.reset_to_bundled()
     registry.reload_octop_harnesss()
     server.services.audit_repo.write(
-        actor=ACTOR_ADMIN,
+        actor=actor.username,
         action="security.tool_guard_rules.reset",
         target=store.display_path(),
     )

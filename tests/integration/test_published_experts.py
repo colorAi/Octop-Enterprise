@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -27,6 +29,38 @@ async def _owner_and_peer(
     )
     assert created.status_code == 201, created.text
     return client, server, owner_auth, peer_auth, created.json()["agent_id"]
+
+
+async def test_composer_enforces_public_skill_policy_before_creating(env, monkeypatch):
+    client, server, owner, peer, source = await _owner_and_peer(env)
+    admin = env[2]
+    published = await client.post(
+        f"/api/agents/{source}/publish-expert", headers=owner, json={"name": "Internal"}
+    )
+    assert published.status_code == 201, published.text
+    download = AsyncMock(
+        return_value=[("SKILL.md", b"---\nname: sample\ndescription: Sample\n---\n")]
+    )
+    monkeypatch.setattr("octop.infra.skills.skillhub_market.download_skillhub_package", download)
+    before = (await client.get("/api/agents", headers=peer)).json()
+    paths = (
+        "/api/agents/from-expert/default",
+        f"/api/experts/published/{published.json()['id']}/install",
+    )
+    body = {"name": "Local example", "hub_skills": [{"skill_name": "sample"}]}
+    for enabled, denied_users in ((False, (admin, peer)), (True, (peer,))):
+        server.config = replace(server.config, enable_public_skillhub=enabled)
+        for path in paths:
+            for headers in denied_users:
+                denied = await client.post(path, headers=headers, json=body)
+                assert denied.status_code == 403, denied.text
+        download.assert_not_awaited()
+        assert (await client.get("/api/agents", headers=peer)).json() == before
+
+    for path, name in zip(paths, ("Template example", "Installed example"), strict=True):
+        accepted = await client.post(path, headers=admin, json={**body, "name": name})
+        assert accepted.status_code == 201, accepted.text
+        assert not accepted.json().get("hub_skill_errors")
 
 
 async def test_publish_list_install_and_unpublish_preserves_installed_fork(

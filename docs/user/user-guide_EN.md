@@ -47,10 +47,10 @@ The names below are the defaults; what you see depends on account permissions, c
 | Expert configuration and templates                        | **Experts** in the left sidebar                                                                      |
 | Company directory, colleague messages and group chats     | **Company**; shows a custom name after a company name is configured                                  |
 | Local working folder and tool check                       | **Settings → Local working folder** in the desktop client                                           |
-| Scheduled tasks                                           | **Automation** in the left sidebar; a server-side task entry                                         |
+| Scheduled tasks                                           | **Automation** in the left sidebar; expert tasks run on an authorized employee computer, and fixed-text reminders can be sent by the server |
 | Models, users and roles                                   | **Admin → Model Management** and **Admin → Users**                                                               |
-| Backup, environment variables, HTTPS and updates          | **Admin → Application Settings**                                                               |
-| Admin configuration notices                               | **Admin → Application Settings → App Updates → Employee client configuration updates**              |
+| Backups and environment variables                         | **Admin → Application Settings**                                                               |
+| Admin configuration notices                               | **Admin → Application Settings → Client configuration → Employee client configuration updates**              |
 
 Configuration updates refresh permissions and feature settings; changes to the interface, native program or tool environment require a matching software release.
 
@@ -58,7 +58,7 @@ Configuration updates refresh permissions and feature settings; changes to the i
 
 Enterprise clients focus on single-expert local tasks and support project files, images and documents, plus attachments uploaded or forwarded in compatible clients. Local tasks can search authorized company knowledge bases.
 
-Automatic multi-expert team collaboration, external connectors and ACP are not part of the current local runtime. Upstream browser, terminal, connector, ACP, scheduled-task and external IM capabilities are server-side features limited by deployment, permissions and isolation policy.
+Employees can select company HTTP MCP connectors in Craft mode and approve their use on this computer. In a group where experts are enabled, members can use the `@` menu to ask one expert they have permission to use. See [Group experts](group-experts_EN.md).
 
 Project files do not automatically synchronize to another computer with history. Local tools use the current system account's permissions; the working folder is not an OS sandbox. Attachments uploaded or forwarded through chat go to the company server.
 

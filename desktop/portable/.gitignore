@@ -3,4 +3,6 @@
 /runtimes/
 /wheels/
 /requirements-*.txt
+!/requirements-client.txt
+/constraints-*.txt
 /overrides-*.txt

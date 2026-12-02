@@ -5,6 +5,7 @@ import {
 import {
   isCompanyDesktop,
   createRuntimeTaskId,
+  localRuntimeErrorMessage,
   requireDesktopRuntime,
   runLocalTurn,
   type LocalArtifact,
@@ -32,7 +33,6 @@ import { isPendingThread } from "./useSessions";
 import type { TokenUsage } from "../../../api/types";
 import { contextUsageFromState } from "../utils/contextUsage";
 import { buildDashboardChatWsUrl } from "../../../api/modules/wsChat";
-import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
 import { generateId } from "../../../utils/messageParser";
 import type {
   ChatAttachment,
@@ -183,6 +183,37 @@ function sealInFlightAssistantMessages(state: SessionStreamState): void {
     m.status === "streaming" ? { ...m, status: "done" as const } : m,
   );
   clearAllLiveSpeakers(state);
+}
+
+function recordLocalTaskEnd(
+  state: SessionStreamState,
+  status: RuntimeEvent["status"],
+  taskId?: string,
+): void {
+  state.messages = state.messages.map((message) =>
+    message.toolData && message.status === "streaming"
+      ? {
+          ...message,
+          toolData: { ...message.toolData, resultUnconfirmed: true },
+        }
+      : message,
+  );
+  if (
+    status !== "cancelled" ||
+    !taskId ||
+    state.messages.some((message) => message.localStoppedTaskId === taskId)
+  )
+    return;
+  historyRevisions.set(state, (historyRevisions.get(state) ?? 0) + 1);
+  state.messages.push({
+    id: `${taskId}_stopped`,
+    role: "system",
+    content: "",
+    timestamp: Date.now(),
+    status: "done",
+    localStoppedTaskId: taskId,
+    localPending: true,
+  });
 }
 
 // ── Pending prefill text ──────────────────────────────────────────────────
@@ -1337,9 +1368,9 @@ function applyUsageChunk(state: SessionStreamState, chunk: UsageChunk): void {
 
 function chunkSpeakerId(
   chunk: { agent_id?: unknown } | object,
-  hostAgentId?: string,
+  _hostAgentId?: string,
 ): string | undefined {
-  return rewritePeerSpeakerId(hostAgentId, streamSpeakerId(chunk));
+  return streamSpeakerId(chunk);
 }
 
 function hasStreamingMessages(state: SessionStreamState): boolean {
@@ -2598,6 +2629,7 @@ async function attachLocalRuntime(
   const controller = new AbortController();
   let closed = false;
   let observing = false;
+  let observedTaskId: string | undefined;
   const finish = (announce = true) => {
     if (closed) return;
     closed = true;
@@ -2652,8 +2684,15 @@ async function attachLocalRuntime(
       notify(state);
     }
     if (event.event === "done") {
+      const taskId = event.task_id ?? observedTaskId;
+      recordLocalTaskEnd(state, event.status, taskId);
+      notify(state);
       if (event.error)
-        appendErrorBubble(state, event.error, "local_runtime_error");
+        appendErrorBubble(
+          state,
+          localRuntimeErrorMessage(event.error),
+          "local_runtime_error",
+        );
       finish();
     }
   });
@@ -2671,6 +2710,7 @@ async function attachLocalRuntime(
       (item) => item.thread_id === threadId,
     );
     if (task && ["running", "cancel_requested"].includes(task.status ?? "")) {
+      observedTaskId = task.task_id;
       markActive();
       if (task.pending_approval) {
         handleHitlRequired(state, { ...task.pending_approval });
@@ -3474,6 +3514,7 @@ export async function sendTurn(
             : {}),
           ...(editMessageId ? { edit_message_id: editMessageId } : {}),
           ...(modelRef ? { model: modelRef } : {}),
+          ...(mcpServers?.length ? { mcp_servers: mcpServers } : {}),
           ...(knowledgeBaseIds ? { knowledge_base_ids: knowledgeBaseIds } : {}),
           ...(reasoningMode ? { reasoning_mode: reasoningMode } : {}),
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
@@ -3501,6 +3542,10 @@ export async function sendTurn(
               notifyStream(state);
             }
             if (event.data.type === "hitl_required") notify(state);
+          }
+          if (event.event === "done") {
+            recordLocalTaskEnd(state, event.status, localTaskId);
+            notify(state);
           }
           if (event.event === "done" && event.artifacts?.length) {
             const previous = localArtifactHistory.get(state) ?? [];
@@ -3539,7 +3584,9 @@ export async function sendTurn(
       if (beforeEdit && !started) state.messages = beforeEdit;
       appendErrorBubble(
         state,
-        error instanceof Error ? error.message : "本地任务失败，请检查运行时。",
+        error instanceof Error
+          ? localRuntimeErrorMessage(error.message)
+          : "本地任务失败，请检查运行时。",
         "local_runtime_error",
       );
     } finally {

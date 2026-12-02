@@ -14,7 +14,7 @@ npm --prefix dashboard ci
 make build-frontend
 ```
 
-Enterprise mode depends on PostgreSQL, the communication service and Docker isolation; see the [enterprise deployment guide](docker/enterprise/README_EN.md). Development and tests use separate configuration and temporary data and must not connect to production databases.
+Enterprise mode uses PostgreSQL, the communication service and containerless server isolation (without mounting `/var/run/docker.sock` or creating personal sandbox containers); see the [enterprise deployment guide](docker/enterprise/README_EN.md). Development and tests use separate configuration and temporary data and must not connect to production databases.
 
 ## Changes and verification
 

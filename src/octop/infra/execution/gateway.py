@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import uuid
@@ -13,6 +12,7 @@ from typing import Any
 from langchain_core.messages import BaseMessage, messages_from_dict, messages_to_dict
 from octop_gateway.models import InboundMessage, MessageEvent
 
+from octop.infra.backend.isolation import require_personal_server_execution
 from octop.infra.db.repos.execution import ExecutionConflict
 from octop.infra.execution.service import ExecutionService, current_execution, public_frames
 from octop.infra.gateway.cli.events import message_event_to_cli_chunks
@@ -39,6 +39,8 @@ class GatewayExecution:
 
     async def cron(self, command: Any) -> None:
         from octop.infra.cron.delivery import prepare_cron_session
+
+        require_personal_server_execution(getattr(self.server, "config", None))
 
         await self.server.employee_resources.authorize(command.user_id, command.agent_id)
         at = command.scheduled_at or "manual:" + uuid.uuid4().hex
@@ -70,6 +72,7 @@ class GatewayExecution:
     async def manager_stream(
         self, agent: str, request: dict[str, Any], *, call: bool = False
     ) -> AsyncIterator[dict[str, Any]]:
+        require_personal_server_execution(getattr(self.server, "config", None))
         thread = str(request.get("thread_id") or "")
         row = await self.service.io.run(self.server.services.thread_repo.get, thread)
         if row is None or row.agent_id != agent:
@@ -126,6 +129,7 @@ class GatewayExecution:
 
     async def admit(self, message: InboundMessage, *, mode: str) -> dict[str, Any] | None:
         """Commit before a transport queue can delay delivery. HITL uses commands."""
+        require_personal_server_execution(getattr(self.server, "config", None))
         agent, user, session, thread = await self._identity(message)
         # IM message IDs are unique within a channel, not across all providers.
         if not message.metadata.get("client_request_id"):
@@ -280,6 +284,7 @@ class GatewayExecution:
         decisions: list[dict[str, Any]],
         approval_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        require_personal_server_execution(getattr(self.server, "config", None))
         run = await self.service.io.run(self.service.repo.active, thread_id)
         if not run or run["agent_id"] != agent_id or run["user_id"] != user_id:
             raise ExecutionConflict("approval_not_pending")
@@ -309,50 +314,16 @@ class GatewayExecution:
     async def execute(
         self, run: dict[str, Any], decision: dict[str, Any] | None
     ) -> AsyncGenerator[dict[str, Any], None]:
+        require_personal_server_execution(getattr(self.server, "config", None))
         registry = self.server.app_runtime.agent_registry
-        try:
-            if run["agent_id"] in getattr(registry, "_runtime_config_dirty", set()):
-                await registry._reload_agent(run["agent_id"], except_run=run["run_id"])
-            await self.server.employee_resources.authorize(run["user_id"], run["agent_id"])
-            if (
-                getattr(registry, "runtime_shards", None) is not None
-                or registry._octop_harness_or_none(run["agent_id"]) is None
-            ):
-                shards = getattr(registry, "runtime_shards", None)
-                for attempt in range(11):
-                    try:
-                        await registry.start(run["agent_id"])
-                        break
-                    except ExecutionConflict as exc:
-                        if (
-                            str(exc) != "sandbox_memory_exhausted"
-                            or shards is None
-                            or attempt == 10
-                        ):
-                            raise
-                        # No model/tool has run yet. Let both workers reclaim
-                        # idle slots instead of failing a newly claimed turn.
-                        await shards.reap()
-                        await asyncio.sleep(1)
-        except ExecutionConflict as exc:
-            if str(exc) != "sandbox_memory_exhausted":
-                raise
-            # This rejection is before model/tool execution. Emit a failed receipt
-            # instead of locking the thread forever as an unknown external effect.
-            from octop.infra.errors import ErrorCode, OctopError
-
-            user = await self.service.io.run(self.server.services.user_repo.get, run["user_id"])
-            error = OctopError.localized(
-                ErrorCode.SANDBOX_MEMORY_EXHAUSTED, getattr(user, "locale", "en")
-            )
-            yield {
-                "type": "error",
-                "message": error.message,
-                "error": error.message,
-                "code": error.code.value,
-                "retry_after": 5,
-            }
-            return
+        if run["agent_id"] in getattr(registry, "_runtime_config_dirty", set()):
+            await registry._reload_agent(run["agent_id"], except_run=run["run_id"])
+        await self.server.employee_resources.authorize(run["user_id"], run["agent_id"])
+        if (
+            getattr(registry, "runtime_shards", None) is not None
+            or registry._octop_harness_or_none(run["agent_id"]) is None
+        ):
+            await registry.start(run["agent_id"])
         request = json.loads(run["request_json"])
         for index in request.get("message_indices", []):
             message = request["request"]["messages"][index]

@@ -8,13 +8,11 @@ import {
   InputNumber,
   Space,
 } from "antd";
-import { Database, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { authApi } from "../../../api/modules/auth";
 import { wizardApi, type DatabaseSetupBody } from "../wizardClient";
 import { apiErrorMessage } from "../../../utils/apiError";
-import setupStyles from "../setup.module.less";
 
 const { Text } = Typography;
 
@@ -26,7 +24,6 @@ interface Props {
 export default function DatabaseStep({ onContinue, onBack }: Props) {
   const { t } = useTranslation();
   const [form] = Form.useForm<DatabaseSetupBody>();
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [testing, setTesting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [testedOk, setTestedOk] = useState(false);
@@ -59,11 +56,6 @@ export default function DatabaseStep({ onContinue, onBack }: Props) {
     setTestMsg(null);
     setError(null);
   };
-
-  const buildSqliteBody = (values: DatabaseSetupBody): DatabaseSetupBody => ({
-    driver: "sqlite",
-    sqlite_path: values.sqlite_path?.trim() || "octop.db",
-  });
 
   const buildPostgresBody = (values: DatabaseSetupBody): DatabaseSetupBody => ({
     driver: "postgresql",
@@ -102,24 +94,8 @@ export default function DatabaseStep({ onContinue, onBack }: Props) {
     }
   };
 
-  const onContinueSqlite = async () => {
-    setError(null);
-    if (alreadyBound) {
-      onContinue();
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const values = await form.validateFields(["sqlite_path"]);
-      await applyAndContinue(buildSqliteBody(values));
-    } catch (e) {
-      setError(apiErrorMessage(e, t("wizard.database.applyFailed"), t));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const onContinuePostgres = async () => {
+    if (alreadyBound) return onContinue();
     setError(null);
     setSubmitting(true);
     try {
@@ -167,7 +143,7 @@ export default function DatabaseStep({ onContinue, onBack }: Props) {
           showIcon
           style={{ marginBottom: 16 }}
           message={t("wizard.database.alreadyBound", {
-            driver: boundDriver || "sqlite",
+            driver: boundDriver || "PostgreSQL",
           })}
         />
       ) : null}
@@ -176,57 +152,14 @@ export default function DatabaseStep({ onContinue, onBack }: Props) {
         form={form}
         layout="vertical"
         initialValues={{
-          sqlite_path: "octop.db",
           host: "127.0.0.1",
           port: 5432,
           database: "octop",
           user: "octop",
         }}
       >
-        <Form.Item
-          label={t("wizard.database.sqlite")}
-          name="sqlite_path"
-          rules={[
-            {
-              required: true,
-              message: t("wizard.database.sqlitePathRequired"),
-            },
-          ]}
-          extra={t("wizard.database.sqlitePathHint")}
-        >
-          <Input prefix={<Database size={14} />} placeholder="octop.db" />
-        </Form.Item>
-
-        <Button
-          type="link"
-          size="small"
-          className={setupStyles.dbExpandToggle}
-          onClick={() => {
-            setShowAdvanced((v) => !v);
-            setError(null);
-            setTestMsg(null);
-          }}
-        >
-          <span className={setupStyles.dbExpandToggleInner}>
-            {showAdvanced
-              ? t("wizard.database.hideAdvanced")
-              : t("wizard.database.showAdvanced")}
-            {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </span>
-        </Button>
-
-        {showAdvanced ? (
-          <div className={setupStyles.dbAdvancedPanel}>
-            <div className={setupStyles.dbAdvancedTitle}>
-              {t("wizard.database.postgresql")}
-            </div>
-            <Alert
-              type="warning"
-              showIcon
-              style={{ marginBottom: 14 }}
-              message={t("wizard.database.postgresqlBetaTitle")}
-              description={t("wizard.database.postgresqlBetaHint")}
-            />
+        {!alreadyBound && (
+          <>
             <Form.Item
               label={t("wizard.database.host")}
               name="host"
@@ -273,17 +206,9 @@ export default function DatabaseStep({ onContinue, onBack }: Props) {
               <Button onClick={() => void onTestPostgres()} loading={testing}>
                 {t("wizard.database.test")}
               </Button>
-              <Button
-                type="default"
-                loading={submitting}
-                disabled={!testedOk}
-                onClick={() => void onContinuePostgres()}
-              >
-                {t("wizard.database.continueWithPostgresql")}
-              </Button>
             </Space>
-          </div>
-        ) : null}
+          </>
+        )}
 
         {error && (
           <Alert
@@ -311,7 +236,7 @@ export default function DatabaseStep({ onContinue, onBack }: Props) {
           <Button
             type="primary"
             loading={submitting}
-            onClick={() => void onContinueSqlite()}
+            onClick={() => void onContinuePostgres()}
           >
             {t("wizard.database.continue")}
           </Button>

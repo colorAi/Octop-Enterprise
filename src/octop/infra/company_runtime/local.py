@@ -11,6 +11,7 @@ import json
 import mimetypes
 import ntpath
 import os
+import posixpath
 import re
 import signal
 import subprocess
@@ -20,13 +21,19 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from deepagents.backends.protocol import EditResult, ExecuteResponse, WriteResult
-from langchain.agents.middleware import AgentMiddleware
-from octop_harness.backends.local_shell import HarnessLocalShellBackend
-
+from octop.engine import EngineMiddleware
+from octop.engine.workspace import EditResult, ExecuteResponse, LocalWorkspaceBackend, WriteResult
+from octop.infra.company_runtime import DESKTOP_TOOL_NAMES
 from octop.infra.utils.asyncio import offload
 
 _TOOL_CALL_ID: ContextVar[str] = ContextVar("company_tool_call_id", default="")
+
+
+def tool_operation_id() -> str:
+    key = _TOOL_CALL_ID.get()
+    if not key:
+        raise RuntimeError("missing_tool_call_id")
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 def local_attachment_metadata(project: Path, files: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -167,54 +174,46 @@ class OperationJournal:
         )
 
 
-class ReceiptMiddleware(AgentMiddleware):
-    ALLOWED = frozenset(
-        {
-            "execute",
-            "ls",
-            "read_file",
-            "write_file",
-            "edit_file",
-            "glob",
-            "grep",
-            "write_todos",
-            "current_time",
-            "memory_search",
-            "memory_get",
-            "remember",
-            "search_knowledge",
-            "company_generate_image",
-            "company_generate_video",
-            "company_synthesize_speech",
-            "company_transcribe_audio",
-            "company_web_search",
-            "send_local_file",
-            "load_company_skill",
-        }
-    )
+class ReceiptMiddleware(EngineMiddleware):
+    ALLOWED = DESKTOP_TOOL_NAMES
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
         tools = [
             tool
             for tool in request.tools
             if (tool.get("name") if isinstance(tool, dict) else getattr(tool, "name", ""))
-            in self.ALLOWED
+            in self.allowed
         ]
         return await handler(request.override(tools=tools))
 
     def __init__(
-        self, journal: OperationJournal, saver: Any, authorize: Callable[..., Any]
+        self,
+        journal: OperationJournal,
+        saver: Any,
+        authorize: Callable[..., Any],
+        mcp_tools: frozenset[str] = frozenset(),
     ) -> None:
         self.journal, self.saver, self.authorize = journal, saver, authorize
+        self.allowed = self.ALLOWED | mcp_tools
         self.locks: dict[str, asyncio.Lock] = {}
+
+    @staticmethod
+    def _is_skill_cache_path(raw: object) -> bool:
+        text = str(raw or "").strip().replace("\\", "/")
+        if not text:
+            return False
+        normalized = posixpath.normpath("/" + text.lstrip("/"))
+        return normalized == "/company-skills" or normalized.startswith("/company-skills/")
 
     async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
         call = request.tool_call
-        if call["name"] in {"write_file", "edit_file"} and str(
-            call.get("args", {}).get("file_path", "")
-        ).startswith("/company-skills/"):
+        args = call.get("args") or {}
+        if call["name"] in {"write_file", "edit_file"} and (
+            self._is_skill_cache_path(args.get("file_path"))
+            or self._is_skill_cache_path(args.get("path"))
+        ):
             raise RuntimeError("company_skill_cache_read_only")
-        if call["name"] not in self.ALLOWED:
+        if call["name"] not in self.allowed:
             raise RuntimeError("company_tool_not_granted")
         key = str(call["id"])
         digest = hashlib.sha256(
@@ -255,7 +254,7 @@ class ReceiptMiddleware(AgentMiddleware):
             return result
 
 
-class ProjectBackend(HarnessLocalShellBackend):
+class ProjectBackend(LocalWorkspaceBackend):
     def __init__(
         self,
         project: Path,
@@ -331,7 +330,8 @@ class ProjectBackend(HarnessLocalShellBackend):
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            await killer.wait()
+            if await killer.wait() != 0 and process.returncode is None:
+                raise RuntimeError("local_tool_stop_unconfirmed")
         else:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
@@ -498,9 +498,15 @@ class ProjectBackend(HarnessLocalShellBackend):
         finally:
             # Kill descendants even if a shell daemonized them and exited first.
             if os.name != "nt":
-                with contextlib.suppress(ProcessLookupError):
+                try:
                     os.killpg(process.pid, signal.SIGKILL)
-            self.processes.discard(process)
+                except ProcessLookupError:
+                    pass
+                except OSError:
+                    status = "unknown"
+            # Shutdown retries outstanding process trees before confirming the turn stopped.
+            if status != "unknown":
+                self.processes.discard(process)
             await offload(
                 atomic_json,
                 process_dir / "status.json",
@@ -521,10 +527,17 @@ class ProjectBackend(HarnessLocalShellBackend):
             )
 
     async def shutdown(self) -> None:
-        await asyncio.gather(
-            *(asyncio.wait_for(self.stop_process(p), timeout=5) for p in list(self.processes)),
+        pending = list(self.processes)
+        results = await asyncio.gather(
+            *(asyncio.wait_for(self.stop_process(p), timeout=5) for p in pending),
             return_exceptions=True,
         )
+        for proc, result in zip(pending, results, strict=True):
+            if not isinstance(result, BaseException):
+                self.processes.discard(proc)
+        failure = next((r for r in results if isinstance(r, BaseException)), None)
+        if failure is not None:
+            raise RuntimeError("local_tool_stop_unconfirmed") from failure
 
 
 def artifact_index(

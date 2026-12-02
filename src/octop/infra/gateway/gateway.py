@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
@@ -292,9 +291,9 @@ class Gateway:
         )
         await self._channel_manager.add_channel(self._cli_channel)
 
-        rows = self._repos.channel_repo.list_all(include_disabled=False)
-        if rows and not defer_channels:
-            await asyncio.gather(*(self._safe_register_channel(row) for row in rows))
+        # External personal IM channels are retired in Octop Enterprise;
+        # internal ws/cli channels remain registered.
+        logger.debug("Gateway booted with internal channels (external IM channels retired)")
 
         logger.info("Gateway booted")
 
@@ -335,11 +334,9 @@ class Gateway:
             if channel_id not in builtin:
                 self._runtime_status.pop(channel_id, None)
 
-        rows = self._repos.channel_repo.list_all(include_disabled=False)
-        if rows:
-            await asyncio.gather(*(self._safe_register_channel(row) for row in rows))
+        # External personal IM channels are retired in Octop Enterprise.
         await self.refresh_media_backends()
-        logger.info("Gateway channels reloaded from DB (%d enabled)", len(rows))
+        logger.info("Gateway internal channels retained (external IM channels retired)")
 
     async def shutdown(self) -> None:
         await self._history_backfill.close()

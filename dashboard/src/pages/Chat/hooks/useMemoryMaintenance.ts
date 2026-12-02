@@ -46,13 +46,12 @@ export function useMemoryMaintenance(
 ) {
   const [status, setStatus] = useState<MemoryMaintenanceStatus | null>(null);
   const [connectionLost, setConnectionLost] = useState(false);
-  const bridgeAgent = Boolean(agentId?.startsWith("bridge:"));
 
   useEffect(() => {
     setStatus(null);
     setConnectionLost(false);
     // Bridge shadows have no local harness status / memory maintenance.
-    if (!agentId || !enabled || bridgeAgent) {
+    if (!agentId || !enabled) {
       return;
     }
     let stop = false;
@@ -80,7 +79,7 @@ export function useMemoryMaintenance(
       stop = true;
       if (timer != null) window.clearTimeout(timer);
     };
-  }, [agentId, enabled, bridgeAgent]);
+  }, [agentId, enabled]);
 
   const phase = status?.phase ?? "idle";
   return {

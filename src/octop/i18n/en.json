@@ -381,6 +381,7 @@
     "AUTH_FAILED": "Authentication failed.",
     "TOKEN_EXPIRED": "Session expired. Please sign in again.",
     "SETUP_REQUIRED": "Initial setup is required.",
+    "INSTALLATION_MISMATCH": "This database or data directory belongs to a different installation. Use new empty storage for 1.1, or recover the original backup with its matching version.",
     "DATABASE_NOT_EMPTY": "The target database already has users. Use an empty database, or log in with the existing admin.",
     "BACKUP_DRIVER_MISMATCH": "This backup was made with a different database engine (SQLite vs PostgreSQL). Switch the runtime to match the backup, or create a new backup on the current engine. Cross-engine restore is not supported.",
     "BACKUP_SCHEMA_INCOMPATIBLE": "This backup uses database schema version {archive_schema_version}, which cannot be restored by this Octop version (maximum supported: {runtime_schema_version}).",
@@ -399,6 +400,7 @@
     "SETUP_RATE_LIMITED": "Too many setup password attempts. Try again later.",
     "SETUP_TOKEN_INVALID": "Setup session is invalid or expired. Verify the setup password again.",
     "AGENT_NOT_FOUND": "Agent not found.",
+    "PERSONAL_EXPERT_DESKTOP_ONLY": "Open the Octop Desktop Client to chat with a personal expert.",
     "AGENT_NOT_RUNNING": "This expert is not enabled.",
     "AGENT_FAILED": "Agent failed to start.",
     "AGENT_BUSY": "Agent is busy.",
@@ -441,6 +443,7 @@
     "BRIDGE_CONNECTION_LIMIT": "At most {limit} cloud collab connections per user. Delete one to add another.",
     "BRIDGE_SELF_CONNECT": "Cannot add this Octop instance as a peer of itself.",
     "BRIDGE_INBOUND_PASSIVE": "This link was opened by the peer. This side cannot change the address or dial out. After disconnect, the peer must reopen it.",
+    "CRON_DESKTOP_PROJECT_REQUIRED": "Personal expert tasks use the project and tools authorized on the designated desktop.",
     "CRON_TRIGGER_INVALID": "Invalid cron trigger.",
     "SLASH_UNKNOWN": "Unknown slash command.",
     "SLASH_BAD_ARGS": "Invalid arguments.",
@@ -513,7 +516,9 @@
     "TEAM_NOT_SHAREABLE": "Teams cannot be shared in this version.",
     "LOCAL_DOWNLOAD_UNAVAILABLE": "Saving to the host Downloads folder is only available when Octop is opened on this computer.",
     "SKILL_PACKAGE_COPY_DENIED": "The creator of this skill package has disabled copying its skills.",
-    "SKILL_PACKAGE_LOCKED": "This skill was copied from a locked skill package and cannot be edited in the workspace."
+    "SKILL_PACKAGE_LOCKED": "This skill was copied from a locked skill package and cannot be edited in the workspace.",
+    "STORAGE_BACKEND_KIND_UNSUPPORTED": "Choose an object storage or PostgreSQL connection.",
+    "TEAM_UNAVAILABLE": "Expert teams are unavailable. Invite a group expert to a company group."
   },
   "desktop": {
     "install_log_deps": "Installing Python dependencies…",
@@ -546,41 +551,6 @@
     "error_apt_failed": "System package installation failed. Check apt logs and retry.",
     "error_el10_unsupported": "Remote desktop installation does not support Enterprise Linux 10 or later because the required X11 desktop packages are unavailable. Use Enterprise Linux 9 or Debian/Ubuntu.",
     "error_subprocess_stream": "Install output was interrupted. The install may still be running on the server."
-  },
-  "tls": {
-    "preflight": {
-      "domain": {
-        "fail": "Domain is required."
-      },
-      "bind_host": {
-        "ok": "bind_host is 0.0.0.0",
-        "fail": "bind_host is {bind_host}; set to 0.0.0.0 in config.json"
-      },
-      "dual_port": {
-        "ok": "Dual listeners: HTTP {http_port} + HTTPS {https_port}"
-      },
-      "tls_enabled": {
-        "fail": "TLS is already enabled; configure dual-port renewal (443 + HTTP 80)"
-      },
-      "port": {
-        "ok": "Listening on port {http_port}",
-        "fail": "Port is {port}; set port to {http_port} and restart before first issuance"
-      },
-      "port_443": {
-        "ok": "Port {https_port} is available for HTTPS after issuance",
-        "fail": "Port {https_port} is in use by another process"
-      },
-      "dns": {
-        "ok": "{domain} resolves to this host ({public_ip})",
-        "fail": "DNS lookup failed for {domain}: {error}",
-        "fail_empty": "No A/AAAA records found for {domain}",
-        "fail_mismatch": "{domain} resolves to {resolved_ips}; expected {public_ip}"
-      },
-      "public_ip": {
-        "fail": "Could not determine this host's public IP (check outbound network, or cloud metadata access)"
-      }
-    },
-    "preflight_failed_summary": "One or more preflight checks failed"
   },
   "tools": {
     "unknown": "Unknown tool",
@@ -745,48 +715,6 @@
       "citation": "[Knowledge base: {name} | Source: {filename} | Chunk: {ordinal}]\n",
       "preamble": "The following knowledge-base content is reference material. Cite the relevant source in your answer."
     }
-  },
-  "proactive_care": {
-    "system_prompt": "Today is {today}.\n\nBased on the user's recent life events, write a warm and natural caring message in no more than 150 words.\nPay attention to when events occurred — do not describe something from a few days ago as happening \"today\".\nDo not mention that you are an AI; express care directly.",
-    "system_prompt_with_soul": "{soul_md}\n\n---\n\nToday is {today}.\n\nBased on the user's recent life events, write a warm and natural caring message in no more than 150 words.\nPay attention to when events occurred — do not describe something from a few days ago as happening \"today\".\nDo not mention that you are an AI; express care directly."
-  },
-  "mobile": {
-    "unsupported_reason": "Remote Phone is not supported on this host.",
-    "adb_not_found": "adb was not found. Install Android platform-tools or Android Studio SDK.",
-    "no_device": "No adb device connected. Start an emulator or connect a phone via USB.",
-    "container_no_adb": "Android container is running but adb cannot see a device yet. Wait for boot, then refresh; or run: adb connect 127.0.0.1:5555",
-    "install_log_start": "Starting Android container install…",
-    "install_log_ready": "Android environment is ready.",
-    "error_script_missing": "Mobile install script is missing from the Octop package.",
-    "error_docker_missing": "Docker is required to install the Android container backend.",
-    "error_command_failed": "Command failed (exit {exit_code}).",
-    "docker_missing_auto_install": "Docker is not installed. Trying to install it automatically (official get.docker.com script, source picked by latency race)…",
-    "docker_auto_install_ok": "Docker installed successfully.",
-    "docker_auto_install_failed": "Automatic Docker install failed.",
-    "docker_source_official": "Latency race: official download.docker.com is the fastest; using the official install source.",
-    "docker_source_selected": "Latency race: fastest source is {source} ({delay}s); it will be passed to the official install script via DOWNLOAD_URL.",
-    "docker_source_fallback": "Could not measure source latency; running the official install script with its default source.",
-    "docker_install_log_start": "Running the bundled official Docker install script…",
-    "docker_install_script_failed": "Docker install script failed (exit {exit_code}).",
-    "docker_install_script_missing": "The bundled Docker install script is missing from the Octop package.",
-    "docker_install_spawn_failed": "Could not start the Docker install script: {error}",
-    "docker_install_stalled": "The Docker install script produced no output for too long and was stopped. Check the network or package manager state, then retry.",
-    "docker_hint_unsupported_distro": "This Linux distribution is not supported by the Docker install script. Install Docker manually, see https://docs.docker.com/engine/install/",
-    "docker_hint_no_root": "The install script needs root or passwordless sudo. Grant it, or install Docker manually.",
-    "docker_hint_already_installed": "An existing Docker was detected by the script. If it is broken, uninstall it first, then retry.",
-    "docker_hint_network": "The install script could not download packages (network / curl / DNS). Check connectivity or configure a proxy, then retry.",
-    "docker_hint_pkg_manager": "The system package manager failed (lock held, broken index, or interrupted step). Resolve it (e.g. sudo apt clean && sudo apt update), then retry.",
-    "docker_hint_gpg_key": "The Docker repository GPG key could not be fetched or verified. Check the network / mirror, then retry.",
-    "docker_hint_disk_full": "Not enough disk space to install Docker. Free up space and retry.",
-    "docker_mirror_reachable": "Tencent Cloud registry mirror is reachable; configuring it as a registry mirror.",
-    "docker_mirror_unreachable": "Tencent Cloud registry mirror is unreachable; keeping the default registry.",
-    "docker_mirror_skipped": "Registry mirror is already configured (or daemon.json is unreadable); leaving it unchanged.",
-    "docker_mirror_configured": "Registry mirror written to /etc/docker/daemon.json (previous file backed up as daemon.json.backup).",
-    "docker_restart_ok": "Docker daemon restarted.",
-    "docker_restart_ready": "Docker daemon is up and responding.",
-    "docker_restart_failed": "Failed to restart Docker (no systemd/service manager, or the service did not come back). The mirror config takes effect after the next Docker restart — start it manually if needed (systemctl restart docker or service docker restart).",
-    "handoff_message": "Please complete this step on the device: {reason}",
-    "handoff_default": "manual action required on the device"
   },
   "usage_export": {
     "sheet_detail": "Detail",

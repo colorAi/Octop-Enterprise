@@ -20,6 +20,25 @@ function msg(
 }
 
 describe("mergeHistoryWithLocalTail", () => {
+  it("keeps a confirmed stop across a stale refresh until the receipt arrives", () => {
+    const user = msg("t_user", "user", "draw");
+    const stop = {
+      ...msg("t_stopped", "system", ""),
+      localStoppedTaskId: "t",
+      localPending: true,
+    };
+    const current = [user, msg("live", "assistant", "partial SVG"), stop];
+    const stale = [user, msg("step", "assistant", "tool step")];
+    expect(mergeHistoryWithLocalTail(stale, current)).toEqual(current);
+    const synced = [
+      ...stale,
+      msg("t_partial", "assistant", "partial SVG"),
+      { ...stop, localPending: false },
+    ];
+    expect(mergeHistoryWithLocalTail(synced, current)).toEqual(synced);
+    const newer = [...stale, msg("another_user", "user", "new turn")];
+    expect(mergeHistoryWithLocalTail(newer, current)).toEqual(newer);
+  });
   it("drops old non-overlapping history instead of appending it after the latest page", () => {
     const loaded = [
       msg("new-u", "user", "new", 9000),

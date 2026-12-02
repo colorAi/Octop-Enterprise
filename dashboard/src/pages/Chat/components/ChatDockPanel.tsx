@@ -1,6 +1,4 @@
 import React, {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -8,7 +6,7 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { Dropdown, Spin, Tooltip } from "antd";
+import { Dropdown, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
   BookOpen,
@@ -19,7 +17,6 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
-  Terminal,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -43,18 +40,15 @@ import FilePanelContent from "./FilePanelContent";
 import KnowledgeCitationPanelContent from "./KnowledgeCitationPanelContent";
 import ChatDockToolUiContent from "./ChatDockToolUiContent";
 
-const TerminalPage = lazy(() => import("../../Control/Terminal"));
-
 export type ChatDockAddTabHandlers = {
   onOpenWorkspace?: () => void;
   onOpenBrowser?: () => void;
-  onOpenTerminal?: () => void;
   onOpenFiles?: () => void;
   workspaceDisabled?: boolean;
   workspaceDisabledHint?: string;
 };
 
-type AddTabKey = "workspace" | "files" | "browser" | "terminal";
+type AddTabKey = "workspace" | "files" | "browser";
 
 interface ChatDockPanelProps {
   mode: PanelMode;
@@ -70,17 +64,9 @@ interface ChatDockPanelProps {
   onCloseTab: (id: DockTabId) => void;
   onOpenFile: (path: string, agentId?: string | null) => void;
   browserEnvironment?: DisplayEnvironment;
-  /** When set, Chat dock browser talks to the peer harness via Bridge. */
-  bridgeConnectionId?: string | null;
   threadId?: string | null;
   isStreamingTurn?: boolean;
-  /**
-   * False while the chat dock shell is closed but keep-alive mounted.
-   * Mirrors Workbench ``isVisible`` so terminal does not treat hide as a
-   * fresh first visit.
-   */
-  surfaceVisible?: boolean;
-  /** Open workspace / browser / terminal / file-list tabs from the title-bar +. */
+  /** Open workspace / browser / file-list tabs from the title-bar +. */
   addTab?: ChatDockAddTabHandlers;
 }
 
@@ -130,14 +116,6 @@ const DockAddTabButton: React.FC<{
         extra: check("browser"),
       });
     }
-    if (addTab.onOpenTerminal) {
-      next.push({
-        key: "terminal",
-        label: t("chat.dockTerminalTitle", "终端"),
-        icon: <Terminal size={14} />,
-        extra: check("terminal"),
-      });
-    }
     return next;
   }, [addTab, openTabs, t]);
 
@@ -147,7 +125,6 @@ const DockAddTabButton: React.FC<{
         workspace: addTab.onOpenWorkspace,
         files: addTab.onOpenFiles,
         browser: addTab.onOpenBrowser,
-        terminal: addTab.onOpenTerminal,
       };
       openers[key as AddTabKey]?.();
     },
@@ -187,7 +164,7 @@ const DockAddTabButton: React.FC<{
 };
 
 /**
- * Tabbed dock shell: workspace / file list / file viewers / browser / terminal.
+ * Tabbed dock shell: workspace / file list / file viewers / browser.
  * Bodies stay mounted after first open so streams / editors survive tab switches.
  */
 const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
@@ -204,10 +181,8 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
   onCloseTab,
   onOpenFile,
   browserEnvironment = "desktop",
-  bridgeConnectionId = null,
   threadId = null,
   isStreamingTurn = false,
-  surfaceVisible = true,
   addTab,
 }) => {
   const { t } = useTranslation();
@@ -220,9 +195,6 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
   );
   const [browserMounted, setBrowserMounted] = useState(
     openTabs.some((tab) => tab.kind === "browser"),
-  );
-  const [terminalMounted, setTerminalMounted] = useState(
-    openTabs.some((tab) => tab.kind === "terminal"),
   );
   const [mountedFileTabs, setMountedFileTabs] = useState<
     Extract<DockTab, { kind: "file" }>[]
@@ -251,10 +223,8 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
   useEffect(() => {
     const hasWorkspace = openTabs.some((tab) => tab.kind === "workspace");
     const hasBrowser = openTabs.some((tab) => tab.kind === "browser");
-    const hasTerminal = openTabs.some((tab) => tab.kind === "terminal");
     setWorkspaceMounted(hasWorkspace);
     setBrowserMounted(hasBrowser);
-    setTerminalMounted(hasTerminal);
     const openFileById = new Map(
       openTabs
         .filter(
@@ -383,12 +353,9 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
     return handler;
   }, []);
 
-  const sessionId = bridgeConnectionId
-    ? null
-    : resolveBrowserProfile(currentUser?.id);
+  const sessionId = resolveBrowserProfile(currentUser?.id);
   const activeTab =
     openTabs.find((tab) => tab.id === activeTabId) ?? openTabs[0] ?? null;
-  const terminalVisible = surfaceVisible && activeTab?.kind === "terminal";
 
   const tabBar = (
     <div className={styles.dockTabBar}>
@@ -410,11 +377,6 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
               <>
                 <Globe size={16} strokeWidth={2} aria-hidden />
                 <span>{t("chat.remoteBrowserTitle", "远程浏览器")}</span>
-              </>
-            ) : tab.kind === "terminal" ? (
-              <>
-                <Terminal size={16} strokeWidth={2} aria-hidden />
-                <span>{t("chat.dockTerminalTitle", "终端")}</span>
               </>
             ) : tab.kind === "toolUi" ? (
               <>
@@ -626,29 +588,10 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
             <BrowserWorkspace
               sessionId={sessionId}
               environment={browserEnvironment}
-              bridgeConnectionId={bridgeConnectionId}
               hideHeaderRefresh
               style={{ flex: 1, minHeight: 0 }}
               onRefreshReady={handleBrowserRefreshReady}
             />
-          </div>
-        )}
-
-        {terminalMounted && (
-          <div
-            className={styles.dockTabBody}
-            style={{ display: terminalVisible ? "flex" : "none" }}
-            aria-hidden={!terminalVisible}
-          >
-            <Suspense
-              fallback={
-                <div className={styles.dockTerminalLoading}>
-                  <Spin size="small" />
-                </div>
-              }
-            >
-              <TerminalPage embedded isVisible={terminalVisible} />
-            </Suspense>
           </div>
         )}
 

@@ -35,6 +35,20 @@ describe("sidebarNav", () => {
         .some((item) => item.key === "local-workspace"),
     ).toBe(false);
   });
+  it("offers the browser workbench only to browser users and omits server ACP", () => {
+    const keys = (user: OctopUser) =>
+      buildNavSections(user).flatMap((section) =>
+        section.items.map((item) => item.key),
+      );
+    expect(keys(adminUser)).not.toContain("acp");
+    expect(
+      keys({ ...adminUser, role: "user", permissions: ["terminal"] }),
+    ).not.toContain("workbench");
+    expect(
+      keys({ ...adminUser, role: "user", permissions: ["browser"] }),
+    ).toContain("workbench");
+  });
+
   it("marks catalog keys as grouped", () => {
     for (const key of SIDEBAR_GROUPED_NAV_KEYS) {
       expect(isGroupedNavKey(key)).toBe(true);
@@ -93,7 +107,12 @@ it("gates communication navigation and allows department-only administrators", (
     { ...user, permissions: ["messaging", "contacts"] },
     { unread: 12, companyName: "示例科技有限公司" },
   ).flatMap((s) => s.items);
-  expect(granted.slice(0, 2).map((i) => i.key)).toEqual(["contacts", "chat"]);
+  expect(granted.map((i) => i.key)).not.toContain("chat");
+  expect(
+    buildNavSections(user, { desktopAvailable: true })
+      .flatMap((s) => s.items)
+      .map((i) => i.key),
+  ).toContain("chat");
   expect(granted.find((i) => i.key === "contacts")).toMatchObject({
     path: "/contacts",
     labelKey: "nav.company",

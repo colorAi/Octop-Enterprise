@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import i18n from "i18next";
 import type { DesktopRuntimeBridge, RuntimeEvent } from "@/api/desktopRuntime";
 import * as store from "./chatStore";
 let listener: ((event: RuntimeEvent) => void) | undefined;
@@ -27,6 +28,93 @@ afterEach(() => {
   delete window.__octopRuntime;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("shows a stop only after native confirmation and keeps unfinished tool output distinct", async () => {
+  const turn = store.sendTurn("local-thread", "draw", "expert", "key");
+  const taskId = vi.mocked(bridge.start).mock.calls[0][0].task_id;
+  listener?.({
+    event: "chunk",
+    thread_id: "local-thread",
+    data: { type: "token", content: "I can use SVG" },
+  });
+  listener?.({
+    event: "chunk",
+    thread_id: "local-thread",
+    data: {
+      type: "tool_call_chunk",
+      id: "exec",
+      index: 0,
+      name: "execute",
+      args: "{}",
+    },
+  });
+  listener?.({
+    event: "process_output",
+    thread_id: "local-thread",
+    tool_call_id: "exec",
+    content: "starting",
+  });
+  await store.cancelStream("local-thread", "expert");
+  expect(
+    store
+      .getSnapshot("local-thread")
+      .messages.some((m) => m.localStoppedTaskId),
+  ).toBe(false);
+  listener?.({
+    event: "done",
+    task_id: taskId,
+    thread_id: "local-thread",
+    status: "cancelled",
+  });
+  await turn;
+  const final = store.getSnapshot("local-thread");
+  expect(final.isStreaming).toBe(false);
+  expect(final.messages.at(-1)?.localStoppedTaskId).toBe(taskId);
+  expect(final.messages.find((m) => m.toolData)?.toolData).toMatchObject({
+    output: "starting",
+    resultUnconfirmed: true,
+  });
+  expect(final.messages.some((m) => m.content === "I can use SVG")).toBe(true);
+});
+
+it("shows an unconfirmed stop when process cleanup fails", async () => {
+  const label = "本机工具的停止状态待确认，请检查任务结果。";
+  vi.spyOn(i18n, "t").mockReturnValue(label);
+  const turn = store.sendTurn("local-thread", "draw", "expert", "key");
+  listener?.({
+    event: "chunk",
+    thread_id: "local-thread",
+    data: {
+      type: "tool_call_chunk",
+      name: "execute",
+      id: "call",
+      index: 0,
+      args: "{}",
+    },
+  });
+  listener?.({
+    event: "process_output",
+    thread_id: "local-thread",
+    tool_call_id: "call",
+    content: "started",
+  });
+  await store.cancelStream("local-thread", "expert");
+  listener?.({
+    event: "done",
+    thread_id: "local-thread",
+    status: "unknown",
+    error: "local_tool_stop_unconfirmed",
+  });
+  await turn;
+  const { messages } = store.getSnapshot("local-thread");
+  expect(messages.some((m) => m.localStoppedTaskId)).toBe(false);
+  expect(
+    messages.some((m) => m.status === "error" && m.content === label),
+  ).toBe(true);
+  expect(messages.find((m) => m.toolData)?.toolData?.resultUnconfirmed).toBe(
+    true,
+  );
 });
 
 it("routes live process output by tool call and replaces the preview with the final result", async () => {
@@ -1024,4 +1112,49 @@ it("displays an explicitly resent image even when its hash is already in history
   expect(
     store.getSnapshot("local-thread").messages.at(-1)?.localArtifacts,
   ).toEqual([sent]);
+});
+
+it("passes the selected MCP connector to a capable desktop runtime", async () => {
+  vi.mocked(bridge.status).mockResolvedValue({
+    active_tasks: [],
+    capabilities: ["desktop_mcp_v1"],
+  });
+  const turn = store.sendTurn(
+    "local-thread",
+    "find a record",
+    "expert",
+    "",
+    [],
+    undefined,
+    null,
+    "local-thread",
+    ["directory"],
+  );
+  await vi.waitFor(() =>
+    expect(bridge.start).toHaveBeenCalledWith(
+      expect.objectContaining({ mcp_servers: ["directory"] }),
+    ),
+  );
+  listener?.({ event: "done", thread_id: "local-thread", status: "completed" });
+  await turn;
+});
+
+it("reports incompatible desktop MCP before starting the task", async () => {
+  await store.sendTurn(
+    "local-thread",
+    "find a record",
+    "expert",
+    "",
+    [],
+    undefined,
+    null,
+    "local-thread",
+    ["directory"],
+  );
+  expect(bridge.start).not.toHaveBeenCalled();
+  expect(
+    store
+      .getSnapshot("local-thread")
+      .messages.some((m) => m.status === "error"),
+  ).toBe(true);
 });

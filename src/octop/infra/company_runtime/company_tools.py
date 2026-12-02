@@ -58,7 +58,7 @@ async def synthesize(
     svc: CompanyRuntimeService, task_id: str, body: dict[str, Any]
 ) -> dict[str, Any]:
     task = await svc.require_capability(task_id, TTS_CAPABILITY)
-    agent = await svc.media_agent(task["agent_id"])
+    workspace = await svc.media_workspace(task["agent_id"])
     operation = body["operation_id"]
     old = await offload(
         svc.repo.begin_operation,
@@ -86,7 +86,7 @@ async def synthesize(
             raise denied("company_text_to_speech_failed", 502)
         extension = ".wav" if media_type == "audio/wav" else ".mp3"
         path = f"generated/speech-{hashlib.sha256((task_id + operation).encode()).hexdigest()}{extension}"
-        await agent.workspace.aupload_many([(path, bytes(data))])
+        await workspace.aupload_many([(path, bytes(data))])
         result = {
             "status": "completed",
             "operation_id": operation,

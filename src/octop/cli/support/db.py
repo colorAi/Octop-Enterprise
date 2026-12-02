@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from octop.config import load_config
-from octop.infra.db.factory import open_database
+from octop.infra.db.factory import assert_postgresql_control_plane, open_database
 from octop.infra.db.migrate import _current_version, run_migrations
 from octop.infra.db.services import SharedServices, build_shared_services
 from octop.infra.gateway.threads import ThreadRegistry
@@ -24,7 +24,8 @@ def open_cli_services(
     """Open DB + repos for offline CLI reads (caller must not hold while server writes)."""
     paths = PathLayout(home) if home is not None else PathLayout.from_env()
     apply_env_file(env_file_path(paths.root))
-    config = load_config(paths.config)
+    config = load_config(paths.config, write_defaults=False)
+    assert_postgresql_control_plane(config.database)
     db = open_database(config, paths)
     try:
         services = build_shared_services(db=db, paths=paths, config=config)

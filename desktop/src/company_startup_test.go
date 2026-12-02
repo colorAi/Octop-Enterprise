@@ -40,7 +40,7 @@ func startupTestApp(t *testing.T, api ...http.Handler) *App {
 		if wsjson.Read(r.Context(), conn, &hello) != nil {
 			return
 		}
-		if wsjson.Write(r.Context(), conn, map[string]any{"type": "ready", "device_id": strings.Repeat("b", 32), "owner_user_id": 7, "protocol_version": 2, "heartbeat_seconds": 15, "expires_at": time.Now().Add(time.Hour).Unix(), "credential": "octop-device.test"}) != nil {
+		if wsjson.Write(r.Context(), conn, map[string]any{"type": "ready", "installation_id": "test-installation", "device_id": strings.Repeat("b", 32), "owner_user_id": 7, "protocol_version": 2, "heartbeat_seconds": 15, "expires_at": time.Now().Add(time.Hour).Unix(), "credential": "octop-device.test"}) != nil {
 			return
 		}
 		for {
@@ -55,7 +55,7 @@ func startupTestApp(t *testing.T, api ...http.Handler) *App {
 	if err := client.Pair(context.Background(), server.URL, "octop-pair.test", "test", runtime.GOOS); err != nil {
 		t.Fatal(err)
 	}
-	return &App{company: client, companyURL: server.URL, workspaceNonce: "nonce", workspacePath: t.TempDir(), workspaceGrant: &company.Grant{}}
+	return &App{company: client, companyURL: server.URL, workspaceNonce: "nonce", workspacePath: t.TempDir(), workspaceGrant: &company.Grant{}, projectCapabilitiesKnown: true}
 }
 
 func TestRuntimePreparationDoesNotBlockImagePreview(t *testing.T) {
@@ -115,7 +115,7 @@ func TestRuntimePreparationDiscardsRevokedDirectory(t *testing.T) {
 func validRuntimeFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	names := []string{"launch.py", "packages/octop/company_runtime.py", "packages/octop_harness/__init__.py", "packages/openpyxl/__init__.py", "packages/docx/__init__.py", "packages/pptx/__init__.py", "packages/pypdf/__init__.py", "packages/PIL/__init__.py", "packages/pandas/__init__.py"}
+	names := []string{"launch.py", "packages/octop/company_runtime.py", "packages/octop/engine/__init__.py", "packages/openpyxl/__init__.py", "packages/docx/__init__.py", "packages/pptx/__init__.py", "packages/pypdf/__init__.py", "packages/PIL/__init__.py", "packages/pandas/__init__.py"}
 	py, _ := filepath.Rel(root, pythonExe(root))
 	names = append(names, filepath.ToSlash(py))
 	suffix := ""

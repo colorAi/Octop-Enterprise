@@ -218,6 +218,8 @@ destination synchronized after the request completes.
 
 ## Chat (WebSocket)
 
+In Octop Enterprise, employees use the paired desktop runtime for personal expert conversations. A request to start a personal turn through the browser API returns `PERSONAL_EXPERT_DESKTOP_ONLY` (HTTP 403 or WebSocket close code 4003). Account-authorized metadata, history and colleague messaging remain accessible. The server turn protocol below applies to the base runtime.
+
 | Path | Auth | Notes |
 |------|------|-------|
 | `WS /agents/{id}/chat/ws?token=<jwt>` | owner | Primary dashboard turn endpoint. Send `{"type":"user_turn", ...}` frames (optional `hitl_policy` is a thread-scoped tool-approval bypass); server replies with harness stream chunks ending in `{"type":"done"}` or `{"type":"error","message":"..."}`. `{"type":"ping"}` → `{"type":"pong"}`. `{"type":"subscribe","thread_id"}` → `{"type":"turn_status","thread_id","active"}` plus a `steer.queue_snapshot` baseline (attach to an in-flight turn without cancelling on disconnect). `{"type":"cancel","thread_id"}` stops the active turn and discards its queued steers (explicit stop; disconnect alone does **not** cancel). See [Mid-turn steering](#mid-turn-steering) for steer frames. |
@@ -227,7 +229,7 @@ destination synchronized after the request completes.
 
 ### Legacy SSE
 
-The previous `POST /agents/{id}/chat/stream` is gone. The dashboard
+The base runtime dashboard
 streams turns over the WebSocket above; HITL resume stays on SSE
 because each request is a one-shot continuation.
 
@@ -318,23 +320,6 @@ plugin returns a large `octop_ui` payload, the backend offloads the envelope's
 | `GET` | `/agents/{id}/threads/{thread_id}/trajectory/stream` | owner | live SSE events; resume with `after_seq` or `Last-Event-ID` |
 | `GET` | `/agents/{id}/threads/{thread_id}/trajectory/export` | owner | full ledger download as JSONL (default) or JSON |
 
-## Channels
-
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| `GET`    | `/agents/{aid}/channels` | owner | list of channel rows |
-| `POST`   | `/agents/{aid}/channels` | owner | body `{kind, name, config}` → `201` |
-| `GET`    | `/agents/{aid}/channels/{cid}` | owner | channel row |
-| `PATCH`  | `/agents/{aid}/channels/{cid}` | owner | body subset → updated row |
-| `DELETE` | `/agents/{aid}/channels/{cid}` | owner | `204` |
-| `POST`   | `/agents/{aid}/channels/{cid}/test` | owner | `{ok, error?}` (instantiate → start → stop) |
-| `POST`   | `/agents/{aid}/channels/probe` | owner | `{ok, reason?, detail?}` — preflight a candidate config |
-| `POST`   | `/agents/{aid}/channels/{platform}/qrcode/generate` | owner | platform-specific bot creator (wecom, weixin, feishu, yuanbao) |
-| `POST`   | `/agents/{aid}/channels/{platform}/qrcode/poll` | owner | poll bot creator state |
-| `POST`   | `/agents/{aid}/channels/{platform}/bot-creator/start` | owner | start a bot-creator flow |
-| `POST`   | `/agents/{aid}/channels/{platform}/bot-creator/poll` | owner | poll progress |
-| `POST`   | `/agents/{aid}/channels/{platform}/bot-creator/stop` | owner | stop an in-flight bot creator |
-
 ## Cron
 
 | Method | Path | Auth | Notes |
@@ -353,13 +338,18 @@ plugin returns a large `octop_ui` payload, the backend offloads the envelope's
 | `DELETE` | `/agents/{aid}/cron/{cid}` | owner only | `204` |
 | `POST`   | `/agents/{aid}/cron/{cid}/run-now` | owner only | `204` (fire immediately, off-schedule) |
 
-`task_type` is `"text"` (push prompt directly to the session) or
-`"agent"` (run the prompt through the LLM and push the reply).
-Default: `"agent"`. `trigger` accepts cron expressions
-(`"0 9 * * *"`) plus the `interval:N` / `date:ISO8601` aliases
-documented in `infra/cron/trigger.py`. `prompt` must be non-empty and
-≤ 2000 characters. `name` is an optional display label; when omitted,
-the server derives one from `prompt`.
+The default `task_type` is `"agent"`. Enterprise schedules the task for the designated desktop. `"text"` sends a fixed message directly. Triggers include `cron:0 9 * * *`, `interval:N`, `date:ISO8601` and `agently:INSTANCE_ID`. The schedule uses the configured server time zone. The prompt must contain 1–2000 characters. The optional display name defaults to a label derived from the prompt.
+
+A paired client negotiates `desktop_schedules_v1`. The endpoints below require its device credential. Each request includes the installation token.
+
+| Method | Device endpoint | Result |
+| --- | --- | --- |
+| POST | `/company-runtime/schedules/bind` | Bind the reviewed task settings to this computer and project after native confirmation. An edit to the instructions, schedule, model or execution settings requires a new approval. |
+| POST | `/company-runtime/schedules/due` | Return occurrence, task, thread and binding identifiers for this employee and installation. Only the latest occurrence of each job is eligible for 24 hours. |
+| POST | `/company-runtime/schedules/revoke` | Invalidate the matching desktop binding and pending delivery. |
+| POST | `/company-runtime/schedules/report` | Record a failed or uncertain start when no execution receipt exists. |
+
+`run-now` queues a new occurrence. The job enters `running` when the desktop acquires it through `/company-runtime/tasks`. A completed desktop receipt sets the job status to `ok`. Fixed-text reminders continue to use their configured message destination.
 
 ## Providers
 
@@ -415,20 +405,6 @@ reloads running agents so the image and video tools receive the new configuratio
 | `POST` | `/voice/tts` | user | body `{text, voice?, format?}` → audio bytes |
 | `GET`/`POST`/`PATCH`/`DELETE` | `/admin/voice/providers` | `voice` | Voice provider management; PATCH/DELETE use `/{id}` |
 
-## MBTI & personas
-
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| `GET`    | `/mbti/codes` | user | `[{code: "INTJ", ...}, ...]` (16 codes + `_default`) |
-| `GET`    | `/mbti/codes/{code}` | user | full profile (dimensions, behaviour, UI metadata) |
-| `GET`    | `/mbti/preview/{code}` | user | rendered persona template (legacy `/api/personas/{code}`) |
-| `PUT`    | `/agents/{aid}/mbti` | owner | body `{code}` → apply persona and reload |
-| `GET`    | `/personas` | user | `[{code}, ...]` (compat shim) |
-| `GET`    | `/personas/{code}` | user | rendered template (compat shim) |
-
-Persona content lives in `src/octop/infra/agents/persona/mbti_profiles.py` —
-see [Personas](personas.md).
-
 ## Experts
 
 | Method | Path | Auth | Notes |
@@ -473,45 +449,12 @@ Bundled experts live in `src/octop/infra/agents/experts/library/`
 | `GET`/`PUT` | `/agents/{aid}/memory/extract-config` | owner/admin | Read or patch extraction triggers, `extract_light_timeout_s`, `extract_heavy_timeout_s`, and `extract_max_tokens`. Zero resets budgets/timeouts to runtime defaults. `extract_extra_body` supports only `{"chat_template_kwargs":{"enable_thinking":false}}` (or `true`); `{}` resets it. Unsupported extras return 400 rather than silently having no effect. |
 | `GET`/`POST` | `/memory/...` | user | memory API (dashboard memory tab) |
 
-## ACP (Agent Client Protocol)
-
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| `GET`    | `/acp` | user | current user's global runner list |
-| `PUT`    | `/acp` | user | replace global runners |
-| `GET`    | `/acp/{runner_name}` | user | one runner |
-| `PUT`    | `/acp/{runner_name}` | user | upsert one runner |
-| `DELETE` | `/acp/{runner_name}` | user | delete a custom runner (built-ins are protected) |
-| `GET`    | `/agents/{aid}/acp` | owner | global runners + this agent's `tool_enabled` flag |
-| `PUT`    | `/agents/{aid}/acp` | owner | update `tool_enabled` and optionally the global list |
-| `PUT`    | `/agents/{aid}/acp/tool` | owner | toggle the `acp_runner` tool only |
-
-See [ACP integration](../user/acp.md) for the runner object schema and the
-Zed setup example.
-
 ## Storage backends
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
-| `GET`/`POST`/`PATCH`/`DELETE` | `/storage-backends` | user | per-user remote backend connections |
+| `GET` | `/storage-backends` | user | list available remote storage connections |
 | `GET`/`POST`/`PATCH`/`DELETE` | `/admin/storage-backends` | admin | admin-managed backends |
-
-## Host filesystem (dashboard)
-
-Browse the host OS directory tree when configuring a local backend
-`root_dir` (`local_shell` / `filesystem`). Authenticated users only;
-sensitive mounts (`/proc`, `/sys`, `/dev`, `/etc`, `/root` on POSIX)
-are rejected, except the process home and its subdirectories (so a
-server running as root may use `/root` as the default `root_dir`).
-Listing is single-level and capped; write probe runs only
-for non-`/` paths.
-
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| `GET`    | `/filesystem/dirs?path=<abs>` | user | `{path, entries: [{path, name}]}` — one directory level |
-| `POST`   | `/filesystem/probe` | user | body `{path}` → `{ok, path?}` or `{ok: false, code, detail?}` (`not_directory`, `permission_denied`, `write_failed`, `not_allowed`) |
-| `POST`   | `/filesystem/mkdir` | user | body `{path, base_name?}` → `{path, name}` — create child dir (`base_name` defaults to `New Folder`; collisions become `Name (2)`, …) |
-| `POST`   | `/filesystem/rename` | user | body `{path, new_name}` → `{path, name}` — rename basename only |
 
 ## Connectors & OAuth
 
@@ -560,39 +503,20 @@ discovery.
 | `POST`   | `/admin/security/tool-guard/rules/reset` | admin | reset to shipped defaults |
 | `GET`    | `/admin/security/defaults` | admin | defaults + rule catalogs |
 
-## TLS (Let's Encrypt)
+## Browser and uploads
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
-| `GET`  | `/admin/tls/status` | admin | current cert + issuance task status |
-| `POST` | `/admin/tls/preflight` | admin | preflight (port 80, DNS) |
-| `POST` | `/admin/tls/issue` | admin | start HTTP-01 issuance |
-
-`GET /.well-known/acme-challenge/{token}` is the HTTP-01 challenge
-endpoint (public, mounted directly in `api/app.py`).
-
-## Browser, terminal, uploads
-
-| Method | Path | Auth | Notes |
-|--------|------|------|-------|
-| `WS`/`POST`/`GET`/… | `/agents/{aid}/terminal` | owner | AI-assisted remote PTY |
-| `GET` | `/agents/{aid}/terminal/context` | owner | recent terminal context for the AI helper |
 | `WS`/`POST`/`GET`/… | `/browser/...` | user | octop-browser sessions, live stream, record/replay |
 | `POST` | `/browser/shutdown` | user | stop the current user's Octop-managed Chrome |
 | `POST` | `/agents/{aid}/upload` | user | multipart upload → `{workspace}/inbound/` |
 | `POST` | `/agents/{aid}/files/access-urls` | user | refresh inbound media URLs (signed) |
 | `GET`  | `/agents/{aid}/files/{path}` | owner | read an inbound file |
 
-## Updates, ollama, i18n, plugins, slash, preferences
+## Ollama, i18n, plugins, slash and preferences
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
-| `GET` | `/update/status` | user | Version status; enterprise distribution reports manual updates |
-| `POST` | `/update/check` | `update` | Returns manual-update status; upstream online checks are disabled |
-| `PATCH` | `/update/settings` | `update` | Retained stable-channel preference; does not enable the disabled upstream updater |
-| `POST` | `/update/upgrade` | `update` | Disabled in this distribution; returns a forbidden error |
-| `GET` | `/update/progress` | `update` | Legacy upgrade-task status by `task_id`; not an enterprise software delivery channel |
-| `POST` | `/update/restart` | `update` | Restart a supported installed service / local server process; does not install software or replace the employee client |
 | `GET` | `/client-config/status` | user | Current user's effective permissions, configuration revision and notification; `Cache-Control: no-store` |
 | `POST` | `/client-config/publish` | admin | Publish a configuration notice; does not change settings or install software |
 | `GET`/`POST`/`DELETE` | `/ollama-models/...` | `ollama_models` | Ollama model discovery + downloads |

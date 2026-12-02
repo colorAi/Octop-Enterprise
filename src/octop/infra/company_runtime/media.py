@@ -30,12 +30,12 @@ async def generate(
     task = await svc.require_capability(
         task_id, IMAGE_CAPABILITY if kind == "image" else VIDEO_CAPABILITY
     )
-    agent = await svc.media_agent(task["agent_id"])
+    workspace = await svc.media_workspace(task["agent_id"])
     settings = getattr(svc.server.app_runtime.agent_registry, "media_generation", None)
     config = (
         await offload(settings.harness_config)
         if settings is not None
-        else agent.config.media_generation
+        else svc.agent(task["agent_id"]).config.media_generation
     )
     if config is None or not (
         config.has_image_provider() if kind == "image" else config.has_video_provider()
@@ -68,7 +68,7 @@ async def generate(
         if old["status"] != "completed":
             raise denied("generation_result_unknown")
         return dict(json.loads(old["result_json"]))
-    manager = create_media_manager(config, agent.workspace)
+    manager = create_media_manager(config, workspace)
     started = time.monotonic()
     try:
         if kind == "image":
@@ -119,7 +119,7 @@ async def generate(
         raise denied(reason, 502) from exc
     artifacts = []
     for item in result.artifacts:
-        content = await agent.workspace.adownload_bytes(item.path)
+        content = await workspace.adownload_bytes(item.path)
         if content is None:
             raise denied("generated_file_unavailable", 503)
         if len(content) > (32 if kind == "image" else 256) * 1024 * 1024:
@@ -150,8 +150,8 @@ async def download(
     item = next((item for item in files if item["file_id"] == file_id), None)
     if item is None:
         raise denied("generated_file_not_owned", 404)
-    agent = await svc.media_agent(task["agent_id"])
-    content = await agent.workspace.adownload_bytes(item["server_path"])
+    workspace = await svc.media_workspace(task["agent_id"])
+    content = await workspace.adownload_bytes(item["server_path"])
     if content is None or hashlib.sha256(content).hexdigest() != item["sha256"]:
         raise denied("generated_file_changed", 409)
     return content, item["media_type"]

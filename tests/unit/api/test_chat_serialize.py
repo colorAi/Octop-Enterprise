@@ -63,3 +63,11 @@ def test_serialize_history_message_omits_artifact_key_when_absent() -> None:
     entry = _serialize_history_message(msg)
     assert entry is not None
     assert "artifact" not in entry["content"][0]
+
+
+def test_empty_stdout_still_confirms_the_tool_returned() -> None:
+    entry = _serialize_history_message(ToolMessage(content="", tool_call_id="call", name="execute"))
+    assert entry is not None
+    assert entry["content"] == [
+        {"type": "tool_result", "id": "call", "name": "execute", "output": ""}
+    ]

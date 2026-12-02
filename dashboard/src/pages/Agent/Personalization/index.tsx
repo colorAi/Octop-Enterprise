@@ -1,15 +1,7 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Empty } from "antd";
-import {
-  Bot,
-  Brain,
-  Notebook,
-  Puzzle,
-  Sparkles,
-  Waypoints,
-  Wrench,
-} from "lucide-react";
+import { Empty } from "antd";
+import { Bot, Notebook, Puzzle, Sparkles, Wrench } from "lucide-react";
 import PageShell, { pageShellStyles } from "../../../layouts/PageShell";
 import { useAgent } from "../../../context/AgentContext";
 import { useIsMobile } from "../../../hooks/useIsMobile";
@@ -20,10 +12,8 @@ import { isTeamAgent } from "../../../utils/teamAgent";
 import SkillsTabs from "../Skills/components/SkillsTabs";
 import ToolsTabs from "../Tools/ToolsTabs";
 import SubagentManager from "../../Experts/components/SubagentManager";
-import MBTISelector from "./components/MBTISelector";
 import AgentPluginsPanel from "./components/AgentPluginsPanel";
 import MemoryPanel from "../Memory/MemoryPanel";
-import ChannelsPanel from "../Channels/ChannelsPanel";
 import styles from "./index.module.less";
 
 export type PersonalizationTab =
@@ -31,28 +21,29 @@ export type PersonalizationTab =
   | "subagents"
   | "tools"
   | "plugins"
-  | "mbti"
-  | "memory"
-  | "channels";
+  | "memory";
 
 const PERSONALIZATION_TABS = [
   "skills",
   "subagents",
   "tools",
   "plugins",
-  "mbti",
   "memory",
-  "channels",
 ] as const satisfies readonly PersonalizationTab[];
+
+const MANAGER_TABS = new Set<PersonalizationTab>([
+  "skills",
+  "subagents",
+  "tools",
+  "plugins",
+]);
 
 const TAB_ICONS = {
   skills: Sparkles,
   subagents: Bot,
   tools: Wrench,
   plugins: Puzzle,
-  mbti: Brain,
   memory: Notebook,
-  channels: Waypoints,
 } as const;
 
 export default function PersonalizationPage() {
@@ -61,19 +52,21 @@ export default function PersonalizationPage() {
   const user = useCurrentUser();
   const { activeAgentId, agents } = useAgent();
   const activeAgent = agents.find((a) => a.agent_id === activeAgentId);
+  const canManagePersonalization =
+    user?.role === "admin" || userCan(user, "experts");
   const isAllowed = useCallback(
     (tab: PersonalizationTab) => {
-      if (tab === "channels") return userCan(user, "channels");
+      if (MANAGER_TABS.has(tab)) return canManagePersonalization;
       return true;
     },
-    [user],
+    [canManagePersonalization],
   );
 
   const { activeTab, handleTabChange, isMounted } = usePathTabs({
     basePath: "/personalization",
     tabs: PERSONALIZATION_TABS,
     storageKey: "octop:personalization:tab",
-    defaultTab: "skills",
+    defaultTab: canManagePersonalization ? "skills" : "memory",
     isAllowed,
   });
 
@@ -98,8 +91,7 @@ export default function PersonalizationPage() {
   const pageTitle = `${t("personalization.title")} / ${t(
     `personalization.tabs.${activeTab}`,
   )}`;
-  const showTeams = activeTab === "memory" || activeTab === "channels";
-  const expertOnlyBlocked = isTeamAgent(activeAgent) && !showTeams;
+  const expertOnlyBlocked = isTeamAgent(activeAgent);
   const teamNeedsExpert = t("agentSelector.teamNeedsExpert", {
     name: activeAgent?.name ?? "",
     defaultValue: "当前是团队「{{name}}」，此页请选择专家",
@@ -116,29 +108,9 @@ export default function PersonalizationPage() {
       title={pageTitle}
       subtitle={t("personalization.description")}
       agentScoped
-      showTeams={showTeams}
       fill={!isMobile}
       pathTabs={pathTabs}
     >
-      {activeAgent?.bridge ? (
-        <Alert
-          type="info"
-          showIcon
-          message={t("chat.remoteExpert.editBanner")}
-          description={
-            activeTab === "skills"
-              ? t("chat.remoteExpert.editSkillPackages")
-              : activeTab === "tools"
-              ? t("chat.remoteExpert.editTools")
-              : activeTab === "plugins"
-              ? t("chat.remoteExpert.editPlugins")
-              : activeTab === "channels"
-              ? t("chat.remoteExpert.editChannels")
-              : undefined
-          }
-          style={{ marginBottom: 12 }}
-        />
-      ) : null}
       <div className={styles.panels}>
         {isMounted("skills") && (
           <div
@@ -206,31 +178,6 @@ export default function PersonalizationPage() {
           </div>
         )}
 
-        {isMounted("mbti") && (
-          <div
-            className={styles.panel}
-            style={{ display: activeTab === "mbti" ? "flex" : "none" }}
-            aria-hidden={activeTab !== "mbti"}
-          >
-            {!activeAgentId || expertOnlyBlocked ? (
-              <Empty
-                style={{ marginTop: 24 }}
-                description={
-                  expertOnlyBlocked ? teamNeedsExpert : t("mbtiPage.pickAgent")
-                }
-              />
-            ) : (
-              <div className={pageShellStyles.fillChild}>
-                <MBTISelector
-                  key={activeAgentId}
-                  showHeader={false}
-                  showTestAction
-                />
-              </div>
-            )}
-          </div>
-        )}
-
         {isMounted("memory") && (
           <div
             className={styles.panel}
@@ -244,18 +191,6 @@ export default function PersonalizationPage() {
                 <MemoryPanel agentId={activeAgentId} fill />
               </div>
             )}
-          </div>
-        )}
-
-        {isMounted("channels") && (
-          <div
-            className={styles.panel}
-            style={{ display: activeTab === "channels" ? "flex" : "none" }}
-            aria-hidden={activeTab !== "channels"}
-          >
-            <div className={pageShellStyles.fillChild}>
-              <ChannelsPanel agentId={activeAgentId} />
-            </div>
           </div>
         )}
       </div>

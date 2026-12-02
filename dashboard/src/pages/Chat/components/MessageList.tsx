@@ -11,7 +11,7 @@ import {
 } from "react";
 import { Spin, Button } from "antd";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import type { HitlDecisionHandler } from "../../../api/types/hitl";
 import type { ChatMessage } from "../hooks/useChat";
 import type { ComposerTagLookups } from "./UserMessageComposerTags";
@@ -165,6 +165,18 @@ function renderMessageGroup(
 
   if (!group.isGroup || group.messages.length === 1) {
     const msg = group.messages[0];
+    if (msg.localStoppedTaskId) {
+      return (
+        <div
+          data-message-id={msg.id}
+          role="status"
+          className={styles.localStopNotice}
+          ref={(el) => ctx.registerBubbleRef(msg.id, el)}
+        >
+          <Trans i18nKey="chat.localTaskStopped" />
+        </div>
+      );
+    }
     if (msg.role === "assistant") {
       return (
         <div
@@ -232,6 +244,7 @@ function renderMessageGroup(
     >
       <AssistantTurnView
         messages={group.messages}
+        stopped={group.stopped}
         agentId={ctx.agentId}
         isTurnInProgress={isTurnInProgress}
         liveSpeakers={ctx.liveSpeakers}

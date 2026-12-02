@@ -23,9 +23,6 @@ func TestCompanyBindingsRejectWindowlessCallers(t *testing.T) {
 	if _, err := app.ConfigureCompany(ctx, "https://company.test"); err == nil {
 		t.Fatal("server changed without native panel")
 	}
-	if err := app.UseLocalMode(ctx); err == nil {
-		t.Fatal("local mode enabled without native panel")
-	}
 	if err := app.PairCompany(ctx, "octop-pair.test"); err == nil {
 		t.Fatal("pair allowed without native panel")
 	}

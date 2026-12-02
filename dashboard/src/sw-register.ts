@@ -16,13 +16,10 @@
  */
 
 import { isCompanyDesktop } from "./api/desktopRuntime";
+import { notifyUpdateReady } from "./pwa";
 
 let pendingRegistration: ServiceWorkerRegistration | null = null;
 let applyingUpdate = false;
-
-function notifyUpdateReady(): void {
-  window.dispatchEvent(new CustomEvent("pwa:update-ready"));
-}
 
 async function unregisterAllServiceWorkers(): Promise<void> {
   const regs = await navigator.serviceWorker.getRegistrations();

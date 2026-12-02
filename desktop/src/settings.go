@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 )
 
@@ -28,12 +27,8 @@ type Settings struct {
 }
 
 func defaultSettings() Settings {
-	locale := LocaleEN
-	if companyOnly {
-		locale = LocaleZH
-	}
 	return Settings{
-		Locale:         locale,
+		Locale:         LocaleZH,
 		Autostart:      false,
 		MinimizeToTray: true,
 		PreventSleep:   false,
@@ -53,10 +48,6 @@ func octopHome() string {
 	return filepath.Join(home, ".octop")
 }
 
-func portableDir() string {
-	return filepath.Join(octopHome(), "portable")
-}
-
 func settingsPath() string {
 	return filepath.Join(octopHome(), "desktop-settings.json")
 }
@@ -74,17 +65,10 @@ func loadSettings() Settings {
 	}
 	_ = json.Unmarshal(data, &s)
 	var legacy struct {
-		PreventSleepMac bool    `json:"preventSleepMac"`
-		ConnectionMode  *string `json:"connectionMode"`
+		PreventSleepMac bool `json:"preventSleepMac"`
 	}
 	_ = json.Unmarshal(data, &legacy)
-	// Preserve independent mode only for files written before the connection UI.
-	if legacy.ConnectionMode == nil {
-		s.ConnectionMode = "local"
-		if companyServerURL(s) != "" {
-			s.ConnectionMode = "company"
-		}
-	}
+	s.ConnectionMode = "company"
 	if !s.PreventSleep {
 		s.PreventSleep = legacy.PreventSleepMac
 	}
@@ -155,24 +139,4 @@ func (st *settingsStore) saveLocked(next Settings) error {
 	}
 	st.cur = next
 	return nil
-}
-
-func greenPlat() string {
-	osName := runtime.GOOS
-	arch := runtime.GOARCH
-	switch osName {
-	case "darwin":
-		osName = "darwin"
-	case "windows":
-		osName = "windows"
-	default:
-		osName = "linux"
-	}
-	switch arch {
-	case "arm64":
-		arch = "arm64"
-	default:
-		arch = "amd64"
-	}
-	return osName + "-" + arch
 }

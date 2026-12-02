@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 from octop.config import OctopConfig
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.agent_workspace_files import AgentWorkspaceFileRepo
 from octop.infra.db.repos.agents import AgentRepo
 from octop.infra.db.repos.audit import AuditRepo
 from octop.infra.db.repos.backends import BackendRepo
-from octop.infra.db.repos.bridge_connections import BridgeConnectionRepo
-from octop.infra.db.repos.care_push import CarePushRepo
 from octop.infra.db.repos.channels import ChannelRepo
 from octop.infra.db.repos.communication_identity import CommunicationIdentityRepo
 from octop.infra.db.repos.company_projects import CompanyProjectRepo
@@ -24,7 +26,6 @@ from octop.infra.db.repos.expert_assignments import ExpertAssignmentRepo
 from octop.infra.db.repos.group_experts import GroupExpertRepo
 from octop.infra.db.repos.invites import InviteRepo
 from octop.infra.db.repos.knowledge import KnowledgeRepo
-from octop.infra.db.repos.proactive_care_config import ProactiveCareConfigRepo
 from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.db.repos.published_experts import PublishedExpertRepo
 from octop.infra.db.repos.resource_manifests import ResourceManifestRepo
@@ -42,6 +43,23 @@ from octop.infra.db.repos.user_policies import UserPolicyRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.db.repos.voice_providers import VoiceProviderRepo
 from octop.infra.utils.paths import PathLayout
+
+
+class _TransactionConnection:
+    """Let repositories share the enclosing transaction in one synchronous operation."""
+
+    def __init__(self, conn: Any, dialect: str):
+        self.conn = conn
+        self.dialect = dialect
+
+    @contextmanager
+    def connect(self) -> Iterator[Any]:
+        yield self.conn
+
+    transaction = connect
+
+    def close(self) -> None:
+        pass  # The owning pool releases this connection on context exit.
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,10 @@ class RepoBundle:
     def expert_assignment_repo(self) -> ExpertAssignmentRepo:
         return ExpertAssignmentRepo(self.db)
 
+    @property
+    def agent_workspace_file_repo(self) -> AgentWorkspaceFileRepo:
+        return AgentWorkspaceFileRepo(self.db)
+
     user_repo: UserRepo
     user_policy_repo: UserPolicyRepo
     invite_repo: InviteRepo
@@ -92,14 +114,11 @@ class RepoBundle:
     usage_repo: UsageRepo
     settings_repo: SettingsRepo
     storage_backend_repo: BackendRepo
-    bridge_connection_repo: BridgeConnectionRepo
     connector_repo: ConnectorRepo
     skill_package_repo: SkillPackageRepo
     published_expert_repo: PublishedExpertRepo
     knowledge_repo: KnowledgeRepo
     voice_provider_repo: VoiceProviderRepo
-    care_push_repo: CarePushRepo
-    proactive_care_config_repo: ProactiveCareConfigRepo
     sso_repo: SsoRepo
 
     @classmethod
@@ -122,14 +141,11 @@ class RepoBundle:
             usage_repo=UsageRepo(db),
             settings_repo=SettingsRepo(db),
             storage_backend_repo=BackendRepo(db),
-            bridge_connection_repo=BridgeConnectionRepo(db),
             connector_repo=ConnectorRepo(db),
             skill_package_repo=SkillPackageRepo(db),
             published_expert_repo=PublishedExpertRepo(db),
             knowledge_repo=KnowledgeRepo(db),
             voice_provider_repo=VoiceProviderRepo(db),
-            care_push_repo=CarePushRepo(db),
-            proactive_care_config_repo=ProactiveCareConfigRepo(db),
             sso_repo=SsoRepo(db),
         )
 
@@ -139,6 +155,15 @@ class SharedServices:
     paths: PathLayout
     config: OctopConfig
     repos: RepoBundle
+
+    @contextmanager
+    def transaction(self) -> Iterator[SharedServices]:
+        with self.db.transaction() as conn:
+            yield build_shared_services(
+                db=_TransactionConnection(conn, self.db.dialect),
+                paths=self.paths,
+                config=self.config,
+            )
 
     @property
     def company_project_repo(self) -> CompanyProjectRepo:
@@ -171,6 +196,10 @@ class SharedServices:
     @property
     def expert_assignment_repo(self) -> ExpertAssignmentRepo:
         return self.repos.expert_assignment_repo
+
+    @property
+    def agent_workspace_file_repo(self) -> AgentWorkspaceFileRepo:
+        return self.repos.agent_workspace_file_repo
 
     @property
     def communication_identity_repo(self) -> CommunicationIdentityRepo:
@@ -249,10 +278,6 @@ class SharedServices:
         return self.repos.storage_backend_repo
 
     @property
-    def bridge_connection_repo(self) -> BridgeConnectionRepo:
-        return self.repos.bridge_connection_repo
-
-    @property
     def connector_repo(self) -> ConnectorRepo:
         return self.repos.connector_repo
 
@@ -271,14 +296,6 @@ class SharedServices:
     @property
     def voice_provider_repo(self) -> VoiceProviderRepo:
         return self.repos.voice_provider_repo
-
-    @property
-    def care_push_repo(self) -> CarePushRepo:
-        return self.repos.care_push_repo
-
-    @property
-    def proactive_care_config_repo(self) -> ProactiveCareConfigRepo:
-        return self.repos.proactive_care_config_repo
 
     @property
     def sso_repo(self) -> SsoRepo:

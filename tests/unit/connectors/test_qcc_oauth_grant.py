@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -338,13 +338,14 @@ async def test_revoke_discovers_validates_and_posts_refresh_token(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_metadata_mismatch_blocks_bearer_transport(monkeypatch):
+    qcc.clear_metadata_cache()
     response = httpx.Response(
         200,
         request=httpx.Request("GET", qcc.ISSUER),
         json={"resource": "https://example.com/mcp", "authorization_servers": [qcc.ISSUER]},
     )
     monkeypatch.setattr(qcc, "safe_request", AsyncMock(return_value=response))
-    transport = AsyncMock()
+    transport = MagicMock()
     monkeypatch.setattr(qcc, "streamable_http_client", transport)
     with pytest.raises(ValueError, match="metadata mismatch"):
         await qcc.request_resource("risk", "secret", "tools/list", {})

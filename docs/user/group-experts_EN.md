@@ -6,9 +6,9 @@ Company, department and project groups can invite up to three experts and ask on
 
 This version requires PostgreSQL and the Web/Worker deployment in `docker/enterprise/compose.roles.yml`. Base mode and the enterprise monolith in `docker/enterprise/compose.yml` do not support group experts. Ordinary colleague messages and groups remain available in the enterprise monolith.
 
-Build the services from the same release source. The application schema is 36, the communication schema is 21, and every Worker in the configured topology must be ready and advertise group expert protocol 2. Readiness also requires a current capability heartbeat.
+Build the services from the same release source. The application schema is 37, the communication schema is 21, and every Worker in the configured topology must be ready and advertise group expert protocol 2. Readiness also requires a current capability heartbeat.
 
-For a new installation, prepare configuration, keys and images with the [enterprise guide](../../docker/enterprise/README_EN.md), then follow the complete [role initialization procedure](../../docker/enterprise/ROLES.md#初始化与启动), using one resource profile consistently. Before converting an existing monolith, back up both databases, files, configuration and workspaces; stop the old application and its workspace containers. Preserve data and keys and do not rerun `prepare.py` or `octop init`. Existing role-based Workers require verified stop evidence before a new boot generation is created.
+For a new installation, prepare configuration, keys and images with the [enterprise guide](../../docker/enterprise/README_EN.md), then follow the complete [role initialization procedure](../../docker/enterprise/ROLES.md#初始化与启动), using one resource profile consistently. Before converting an existing monolith, back up both databases, files, configuration and object storage, and stop the old application. Preserve data and keys and do not rerun `prepare.py` or `octop init`. Existing role-based Workers require verified stop evidence before a new boot generation is created.
 
 ## Enable and invite
 

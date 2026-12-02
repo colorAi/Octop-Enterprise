@@ -46,6 +46,7 @@ async def test_full_golden_path(env: Any) -> None:
         },
     )
     assert r.status_code == 201
+    alice_id = r.json()["id"]
 
     # 4) admin creates a shared provider
     r = await c.post(
@@ -67,6 +68,12 @@ async def test_full_golden_path(env: Any) -> None:
         },
     )
     assert r.status_code == 201
+    r = await c.patch(
+        f"/api/users/{alice_id}",
+        headers=auth,
+        json={"model_access": {"model_refs": ["openai/gpt-4o"], "expected_revision": "0"}},
+    )
+    assert r.status_code == 200, r.text
 
     # 5) alice logs in
     r = await c.post("/api/auth/login", json={"username": "alice", "password": "TestPass12"})
@@ -80,7 +87,6 @@ async def test_full_golden_path(env: Any) -> None:
         headers=alice_auth,
         json={
             "name": "bot",
-            "persona_mbti": "INTJ",
             "default_model": "openai:gpt-4o",
         },
     )
@@ -139,11 +145,19 @@ async def test_expert_to_chat_golden_path(env: Any) -> None:
     assert r.status_code == 201
 
     # 2) create user + login
-    await c.post(
+    r = await c.post(
         "/api/users",
         headers=admin_auth,
         json={"username": "bob", "password": "TestPass12", "role": "user", "display_name": "Bob"},
     )
+    assert r.status_code == 201
+    bob_id = r.json()["id"]
+    r = await c.patch(
+        f"/api/users/{bob_id}",
+        headers=admin_auth,
+        json={"model_access": {"model_refs": ["openai/gpt-4o"], "expected_revision": "0"}},
+    )
+    assert r.status_code == 200, r.text
     r = await c.post("/api/auth/login", json={"username": "bob", "password": "TestPass12"})
     bob_auth = {"Authorization": f"Bearer {r.json()['access_token']}"}
 

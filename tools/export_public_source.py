@@ -86,9 +86,7 @@ def excluded(name: str) -> bool:
     parts = Path(name).parts
     if any(part in {"__pycache__", ".venv", ".pytest_cache"} for part in parts):
         return True
-    if "node_modules" in parts and not name.startswith(
-        "src/octop/infra/agents/experts/library/meituan-living-assistant/skills/meituan-deals/scripts/node_modules/"
-    ):
+    if "node_modules" in parts:
         return True
     base = Path(name).name
     return (base == ".env" or base.startswith(".env.")) and base != ".env.example"

@@ -2,12 +2,7 @@
 
 > For enterprise deployment, use the [operator guide](../../docker/enterprise/README_EN.md). [Role-based execution](multi-process.md) is required for group experts. Single-process descriptions below apply to base mode and the compatibility monolith.
 
-Octop is a self-hosted AI assistant platform for multiple users and agents,
-delivered as a single Python process.
-It glues three reusable libraries — `octop-harness` (LangGraph-based
-chat runtime), `octop-gateway` (IM channel pipeline), and a React
-+ TypeScript dashboard — into one wheel that ships with a CLI, an
-HTTP/WebSocket API, and a web UI.
+Octop Enterprise has a Python control plane with a React dashboard, a Go communication service and an employee desktop runtime. The Python wheel includes the CLI, API and built dashboard. Personal expert turns execute on the employee’s computer. Group mentions are handled by dedicated server workers.
 
 > Looking for the contributor-facing navigation guide (module boundaries,
 > change workflow, hard bans)? See [AGENTS.md](../../AGENTS.md) at the repo
@@ -27,7 +22,7 @@ HTTP/WebSocket API, and a web UI.
 ├──────────────────────────────────────────────────────────────────┤
 │  Reusable libs    │  octop-harness   octop-gateway            │
 ├──────────────────────────────────────────────────────────────────┤
-│  Storage          │  SQLite or PostgreSQL control plane + file workspaces│
+│  Storage          │  PostgreSQL control plane and expert workspaces│
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,7 +41,7 @@ both `infra/server` and `api/app`).
 OctopServer.start()
  ├─ PathLayout.from_env()            (root + DB + secrets dirs)
  ├─ load_config(config.json)        (env overrides on top)
- ├─ open_database()                  (SQLite WAL or PostgreSQL via PostgresPool)
+ ├─ open_database()                  (PostgreSQL via PostgresPool)
  ├─ run_migrations()                 (infra/db/migrations/*.sql, versioned)
  ├─ SharedServices (repos + factories)
  ├─ WizardTokenStore                 (5-min TTL setup tokens)
@@ -77,60 +72,25 @@ dispatches to whichever harness runtime matches the row, which keeps
 admin tooling (`/api/admin/*`) and cross-user diagnostics simple.
 
 The dashboard always talks to Octop over `/api` HTTP/WebSocket; the
-React SPA never imports a Python module and never opens the SQLite
+React SPA never imports a Python module and never opens the control-plane
 file directly.
 
 ## 3. Conversation surfaces
 
-Three surfaces share the same agent runtime:
+| Surface | Execution and delivery |
+| --- | --- |
+| Personal expert chat | The desktop runtime executes the turn in the selected project and synchronizes its status and receipts with the server. |
+| Company group chat | An authorized mention invokes one group expert in the role-based deployment. Replies return to the group. |
+| Fixed text reminder | The scheduler delivers the saved message to the selected conversation. The owner’s dashboard session is the default. |
+| Personal scheduled expert task | The assigned desktop claims the task and executes it in its bound project. |
 
-| Surface | Wire | Session key (default) | Notes |
-|---------|------|-----------------------|-------|
-| Web UI | WebSocket `/api/agents/{aid}/chat/ws` | `<aid>:dashboard:<user_id>:dm` | Dashboard turn endpoint |
-| CLI | Embedded `OctopServer` (REPL) or WebSocket | `<aid>:cli:<user_id>:dm` | `octop chats send` / `chats repl` |
-| IM channel | gateway `ChannelManager` | `<aid>:<channel_kind>:<platform_session>:<dm\|group>` | See `infra/gateway/process/message_keys.py` |
-| Cron job | APScheduler trigger → `Gateway.push_text_from_session` | row's `session_key` (defaults to `dashboard_key` of the owner) | `task_type=text\|agent` chooses direct-push vs run-AI-then-push |
-
-`thread_id` itself encodes no origin; origin is a column on
-`chat_sessions` / `threads`. Thread reuse / archival is a row update —
-see `infra/gateway/threads.py` for the full state machine.
-
-> **Streaming chat is now WebSocket.** Legacy SSE on
-> `POST /api/agents/{aid}/chat/stream` has been replaced by a
-> bidirectional WS endpoint that lets the dashboard also send
-> slash/`/compact` mid-turn. `POST /api/agents/{aid}/chat/hitl/resume`
-> is the one route that still uses SSE — it streams the resumed turn
-> back to the client.
+The web dashboard provides administration, colleague messaging and notifications. See the [employee guide](../user/enterprise-client_EN.md) for the desktop workflow.
 
 ## 4. Storage
 
-The **control plane** (users, agents, providers, channels, cron,
-sessions, audit, JWT secret) lives in either:
+PostgreSQL stores users, experts, provider settings, threads and audit records. Enterprise expert workspaces use the PostgreSQL workspace adapter. Personal file and code tasks run in the project folder chosen on the employee’s desktop. See [workspace content access](workspace-files.md) and [employee isolation](../user/employee-isolation.md).
 
-* SQLite — default file under `~/.octop/` (legacy `octop.db` or
-  `config.json` → `database.sqlite_path`), or
-* PostgreSQL — `config.json` / `OCTOP_DATABASE_*` / Setup wizard database step.
-
-Migrations: `src/octop/infra/db/migrations/NNN_*.sql` (SQLite) and
-`NNN_*.pg.sql` (PostgreSQL). Connection PRAGMAs live on the SQLite pool;
-PostgreSQL extensions (e.g. `vector`) are docker/ops init, not app
-migrations. Agent memory DDL is owned by octop-memory. See
-[ADR 002](adr/002-database-backends.md).
-
-The wheel ships the built dashboard SPA, so the entire stack is one
-`pip install`.
-
-Per-agent workspace files (Markdown, skills, expert templates) are
-read and written through the agent's `BackendWorkspace`
-(`octop.infra.backend` → `octop_harness.backends`). The default
-backend is a `filesystem` adapter rooted at
-`~/.octop/agents/<agent_id>/`; remote backends (S3, COS) are mounted
-on top of the same root_dir and the Octop service never reads
-content files via `Path.write_text` / `read_text` (see
-[Workspace content access](workspace-files.md) for the full
-rules). Checkpointing, langgraph state, and the
-`sessions/*.jsonl` fallbacks stay on the local workspace dir because
-they are harness-managed.
+Schema migrations through 036 have both SQLite and PostgreSQL files. Starting with 037, server migrations are PostgreSQL-only. SQLite remains in desktop caches and compatibility tests.
 
 ## 5. Internationalization (i18n)
 
@@ -143,17 +103,9 @@ header → channel-type hint. The dashboard mirrors the codes under
 `dashboard/src/locales/{en,zh}.json → apiErrors.*` and may hydrate
 tool labels from `GET /api/i18n/tools`.
 
-## 6. Multi-agent interactions (harness teams)
+## 6. Group experts
 
-`@Agent` and `ask_agent` flow through the harness `TeamManager`
-(InboxManager + GlobalProcessor) — see
-[Agent interoperability](agent-interop.md) for the queue
-contract and [agent-call-agent.md](agent-call-agent.md) /
-[agent-delegation.md](agent-delegation.md) (Chinese) for the two user-side
-entry points. Octop's `GlobalProcessor` implements the
-`TeamProcessor` protocol so replies land back in the parent thread
-checkpoint and are pushed to the dashboard / IM channel by
-`on_reply`.
+In a role-based installation, the group expert worker handles mentions from authorized members of company groups. Each request addresses one expert. For deployment and authorization, see [group experts](../user/group-experts_EN.md).
 
 ## See also
 
@@ -162,8 +114,6 @@ checkpoint and are pushed to the dashboard / IM channel by
 - [Configuration](../user/configuration.md) — `~/.octop/` layout + env vars
 - [API reference](api.md) — every route, body, and error
 - [CLI reference](../user/cli.md) — every subcommand
-- [Personas](personas.md) — MBTI templates and the mbti_profiles data module
-- [ACP integration](../user/acp.md) — in/out ACP server and runner tool
 - [Agent interop](agent-interop.md) (Chinese),
   [agent call](agent-call-agent.md),
   [agent delegation](agent-delegation.md) (Chinese)

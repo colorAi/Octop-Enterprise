@@ -22,25 +22,24 @@ Options:
   -h, --help              Show this message and exit.
 
 Commands:
-  acp        Run Octop agent as ACP server (stdio).
   admin      Admin commands.
   agent      Agent lifecycle commands.
   backup     Export and restore Octop backups.
-  chat       [deprecated] Alias for `octop chats`.
+  captcha    Manage login captcha settings.
   chats      Chat REPL and session management.
-  channel    Channel management commands.
   clean      Remove CLI state or wipe all of ~/.octop.
   completion Shell completion utilities.
-  config     CLI state (base URL, defaults).
+  config     Show or set the default user and expert.
   cron       Cron job management commands.
+  execution  Inspect and manage role-based execution.
   init       Bootstrap an Octop server install.
+  memory     Back up or slim expert memory.
   models     Model catalog and active-model settings.
   plugin     Install and manage plugins.
   provider   Provider management (admin write).
   run        Run octop-server in the foreground.
   service    System service lifecycle (start/stop/restart/status).
   skills     Per-agent skill enable/disable.
-  update     Disabled for Octop Enterprise; use manual source upgrades.
   user       User management commands.
   version    Show the installed octop version.
 ```
@@ -59,13 +58,7 @@ Commands:
 
 ## Transport layers
 
-Octop commands pick one of three transports:
-
-| Layer | When | Login? | Examples |
-|-------|------|--------|----------|
-| **Offline** (local DB only) | Need to read/write `~/.octop` without a running server | No | `init`, `backup`, `plugin`, `agent list`, `chats list/get/create/update/delete`, `cron list`, `user *`, `admin overview/audit`, `models presets/list/active` |
-| **Attach** (HTTP / WS) | Need a live `octop run` process (IM, streams, model pulls) | Yes (`octop user login`) | `chats send/repl`, `channel test/probe`, `models ollama-*`, `skills enable/disable`, `provider test` |
-| **Embedded** (in-process) | CLI boots `OctopServer` for a single command | No | `octop acp`, `octop chats repl`, `octop chats send` (defaults to embedded), `octop agent create/from-expert/start/stop/reload` |
+Management commands use the configured PostgreSQL database. In role-based deployments, use the running management API for changes and `octop execution` for supported maintenance operations. Personal expert conversations run in the desktop client.
 
 The dashboards and HTTP callers manage their own JWTs and do **not**
 share `~/.octop/cli_state.json`.
@@ -143,8 +136,7 @@ still comes back. To undo: delete the drop-in, then
 
 ## `octop user`
 
-Local-DB user management. `login` requires a running server; the
-rest are offline.
+Manage users in the configured control-plane database.
 
 ```
 Usage: octop user [OPTIONS] COMMAND [ARGS]...
@@ -158,13 +150,12 @@ Commands:
   role      Set a user's role.
   disable   Disable a user.
   delete    Delete a user.
-  login     Login against a running server; stores JWT for optional remote HTTP attach.
+  set-email Set or clear a user’s email address.
 ```
 
 ## `octop agent`
 
-Lifecycle and templates. Most commands boot an embedded
-`OctopServer` to operate on the local DB without a remote round-trip.
+Manage expert definitions and templates. Personal experts execute on the desktop.
 
 ```
 Usage: octop agent [OPTIONS] COMMAND [ARGS]...
@@ -176,9 +167,6 @@ Commands:
   from-expert   Create an agent from a bundled expert template.
   list          List agents.
   use           Pin this agent as the default for subsequent commands.
-  start         Start the agent runtime.
-  stop          Stop the agent runtime.
-  reload        Reload the agent runtime.
   delete        Delete the agent row (and runtime).
   experts       List bundled expert templates.
 ```
@@ -189,56 +177,11 @@ agents on behalf of another user. `use` writes the agent id into
 
 ## `octop chats`
 
-Thread CRUD + interactive REPL. The REPL and `send` use an embedded
-server (no separate `octop run` needed); `list` / `get` / `create` /
-`update` / `delete` work fully offline against `~/.octop/octop.db`.
-
-```
-Usage: octop chats [OPTIONS] COMMAND [ARGS]...
-
-  Thread list/history and interactive chat (CLI channel / local DB).
-
-Commands:
-  list        List conversation threads for an agent.
-  get         Show message history for a thread.
-  create      Start a new thread (/new equivalent).
-  update      Rename or pin a thread.
-  delete      Delete a thread.
-  send        Send one message and stream the response.
-  repl        Interactive chat REPL (embedded server + CLI gateway channel).
-```
-
-`octop chat` is a deprecated alias that prints a stderr warning and
-forwards to `chats`.
-
-## `octop channel`
-
-Local DB channel CRUD plus platform-specific bot creators. The
-`wecom` / `weixin` / `feishu-setup` subcommands drive the QR-code
-bot-creator flows; `config` is the offline config editor.
-
-```
-Usage: octop channel [OPTIONS] COMMAND [ARGS]...
-
-  Channel management commands.
-
-Commands:
-  list          List channels for an agent.
-  get           Show one channel row.
-  create        Create a channel.
-  patch         Update a channel.
-  delete        Delete a channel.
-  test          Test a channel (instantiate → start → stop).
-  config        Edit channel config offline.
-  feishu-setup  Drive the Feishu bot-creator flow.
-  bind          Bind-group helper for WeCom / Weixin (QR login, etc.).
-```
+Use `octop chats --help` to list thread management commands. On a single-process installation these commands use the configured control-plane database. Use the desktop client to send messages to personal experts.
 
 ## `octop cron`
 
-Local DB cron management. `run-now` requires a running `octop run`
-because the actual fire is dispatched through the live
-`CronManager`.
+Manage schedules in the configured database. The embedded cron manager handles `run-now` on single-process installations.
 
 ```
 Usage: octop cron [OPTIONS] COMMAND [ARGS]...
@@ -254,13 +197,12 @@ Commands:
 
 `create --trigger` accepts cron expressions (`"0 9 * * *"`) and the
 `interval:N` / `date:ISO8601` aliases. `--task-type text` pushes the
-prompt verbatim; `--task-type agent` (default) runs the LLM and
-pushes the reply. `--prompt` is required, must be non-empty and ≤
+fixed message to its conversation. A personal `--task-type agent` job (the CLI default) needs a desktop project binding. `--prompt` is required, must be non-empty and ≤
 2000 characters.
 
 ## `octop provider`
 
-Local DB provider CRUD. `test` requires a running server.
+Manage provider records in PostgreSQL. The `test` command contacts the configured provider.
 
 ```
 Usage: octop provider [OPTIONS] COMMAND [ARGS]...
@@ -271,7 +213,7 @@ Commands:
   list      List providers.
   create    Create a provider.
   delete    Delete a provider.
-  test      Ping the provider (requires running server).
+  test      Test the configured provider.
 ```
 
 ## `octop models`
@@ -313,8 +255,8 @@ Commands:
 
 ## `octop admin`
 
-Local DB admin operations. `rotate-jwt-secret` works without a
-running server (it edits the SQLite secret row directly).
+Administrative database operations. `rotate-jwt-secret` works without a
+running server (it edits the configured database’s secret row directly).
 
 ```
 Usage: octop admin [OPTIONS] COMMAND [ARGS]...
@@ -330,8 +272,7 @@ Commands:
 
 ## `octop captcha`
 
-Login captcha maintenance against the local database. Works fully offline
-(edits the SQLite settings row directly) — the escape hatch for when a
+The command updates captcha settings directly in the configured database. Use it when a
 misconfigured captcha provider (wrong keys, unreachable vendor, hostname
 not allowlisted) locks everyone out of the dashboard, since the settings
 UI itself requires login to reach.
@@ -351,7 +292,7 @@ Restart `octop run` (if already running) for the change to apply.
 
 ## `octop backup`
 
-Export and restore Octop backups. Works fully offline.
+Create and restore selected application content. Full installation recovery also requires the matching release, both PostgreSQL databases, keys and files. See the [deployment and recovery guide](../../docker/enterprise/README_EN.md).
 
 ```
 Usage: octop backup [OPTIONS] COMMAND [ARGS]...
@@ -385,12 +326,7 @@ timezone). Automatic archives are named `octop-auto-backup-*.tar.gz`;
 retention only deletes those files and never touches manual
 `octop-backup-*.tar.gz` archives.
 
-## `octop update` (disabled)
-
-Online self-update is disabled for Octop Enterprise. Both `octop update` and
-`octop update --check` stop without checking or installing upstream packages.
-Use the [manual upgrade procedure](updates_EN.md) to build this repository’s
-source and distribute matching clients.
+For software upgrades, follow the [manual upgrade procedure](updates_EN.md).
 
 ## `octop plugin`
 
@@ -415,26 +351,6 @@ Commands:
   reload     Reload all installed plugins without restart.
 ```
 
-## `octop acp`
-
-Expose an Octop agent as a stdio JSON-RPC ACP server. Boots a
-standalone `OctopServer` (reads `~/.octop`); does **not** require
-`octop run` to be running.
-
-```
-Usage: octop acp [OPTIONS]
-
-  Run Octop agent as ACP server (stdio).
-
-Options:
-  --agent TEXT   Agent to expose (default: OCTOP_AGENT or first agent).
-  --debug        Log to stderr.
-  -h, --help     Show this message and exit.
-```
-
-See [ACP integration](acp.md) for the Zed setup example and the
-runner object schema.
-
 ## `octop clean`
 
 Reset CLI state or wipe the whole `~/.octop` tree. Destructive — read
@@ -453,13 +369,12 @@ Options:
 
 ## `octop config`
 
-Inspect / edit `~/.octop/cli_state.json` (default base URL, user,
-agent).
+Inspect or edit the pinned user and expert in `~/.octop/cli_state.json`.
 
 ```
 Usage: octop config [OPTIONS] COMMAND [ARGS]...
 
-  CLI state (base URL, defaults).
+  Pinned CLI defaults.
 
 Commands:
   show       Print the current CLI state.
@@ -480,14 +395,10 @@ $ octop version                # print the installed octop version
 
 ```json
 {
-  "base_url": "http://127.0.0.1:8088",
-  "token": null,
   "default_user": null,
   "default_agent": null
 }
 ```
 
 The path is exposed as `octop.cli.support.state.default_state_path()`
-and can be overridden via `OCTOP_HOME`. Delete the file to log out
-the CLI without hitting the server. The dashboard and HTTP callers
-do not share this file — they manage their own tokens.
+and can be overridden via `OCTOP_HOME`. Removing the file clears the pinned defaults. The dashboard manages its own authentication tokens.

@@ -66,15 +66,11 @@ PERMISSIONS: dict[str, PermissionDef] = {
     "tasks": _p("tasks", "nav", "自动化", "Automation"),
     "token_usage": _p("token_usage", "nav", "Token 统计", "Token usage"),
     # --- settings (nav.settings) — listed & default-selected for new users ---
-    "channels": _p("channels", "settings", "通道", "Channels"),
     "connectors": _p("connectors", "settings", "连接器", "Connectors"),
     "skill_packages": _p("skill_packages", "settings", "技能包", "Skill Packages"),
     "knowledge_bases": _p("knowledge_bases", "settings", "知识库", "Knowledge Base"),
     # --- control (nav.control) — page/tab labels ---
-    "terminal": _p("terminal", "control", "工作台/终端", "Workbench / Terminal"),
     "browser": _p("browser", "control", "工作台/浏览器", "Workbench / Browser"),
-    "desktop": _p("desktop", "control", "远程桌面", "Remote Desktop"),
-    "mobile": _p("mobile", "control", "远程手机", "Remote Phone"),
     # --- admin: grouped by page, chip = tab title ---
     "users": _p(
         "users",
@@ -203,24 +199,6 @@ PERMISSIONS: dict[str, PermissionDef] = {
         page_zh="应用设置",
         page_en="App settings",
     ),
-    "tls": _p(
-        "tls",
-        "admin",
-        "HTTPS",
-        "HTTPS",
-        page="advanced",
-        page_zh="应用设置",
-        page_en="App settings",
-    ),
-    "update": _p(
-        "update",
-        "admin",
-        "应用更新",
-        "Updates",
-        page="advanced",
-        page_zh="应用设置",
-        page_en="App settings",
-    ),
     "captcha": _p(
         "captcha",
         "admin",
@@ -233,6 +211,7 @@ PERMISSIONS: dict[str, PermissionDef] = {
 }
 
 ALL_PERMISSION_KEYS: set[str] = set(PERMISSIONS)
+_RETIRED_KEYS = {"channels", "desktop", "mobile", "terminal", "tls", "update"}
 
 # Pre-checked for new users. Stored explicitly — not granted unless written.
 # ``nav`` pages used to be open to everyone, so they stay in the default set.
@@ -267,8 +246,23 @@ def validate_permission_keys(keys: list[str]) -> list[str]:
     return out
 
 
+def current_permission_keys(keys: list[str]) -> list[str]:
+    """Read persisted grants against the current catalog."""
+    return [key for key in keys if key in PERMISSIONS]
+
+
+def permission_keys_for_edit(keys: list[str]) -> list[str]:
+    """Accept a cached b5 form while still rejecting unknown permission names."""
+    from octop.infra.errors import ErrorCode, OctopError
+
+    try:
+        return validate_permission_keys([key for key in keys if key not in _RETIRED_KEYS])
+    except ValueError as exc:
+        raise OctopError(ErrorCode.FORBIDDEN, str(exc), status=400) from exc
+
+
 def effective_permissions(user: PermissionUser) -> list[str]:
     """Permissions to expose on ``/auth/me`` / login (admin gets the full catalog)."""
     if user.is_admin:
         return sorted(ALL_PERMISSION_KEYS)
-    return list(user.permissions or [])
+    return current_permission_keys(user.permissions or [])

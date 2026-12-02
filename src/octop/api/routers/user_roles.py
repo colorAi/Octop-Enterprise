@@ -22,7 +22,13 @@ from octop.infra.db.repos.user_roles import (
 )
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
-from octop.infra.users.permissions import ALL_PERMISSION_KEYS, validate_permission_keys
+from octop.infra.users.permissions import (
+    ALL_PERMISSION_KEYS,
+    current_permission_keys,
+    permission_keys_for_edit,
+    validate_permission_keys,
+)
+from octop.infra.users.profile_avatar import clean_avatar_icon, delete_profile_avatar
 from octop.infra.users.resource_policy import (
     POLICY_MAX_AGENTS,
     POLICY_TOKEN_QUOTA,
@@ -182,7 +188,7 @@ def public_role(row: UserRoleRow, *, avatar_url: str | None = None) -> dict[str,
         token_quota = None
         max_agents = None
     else:
-        permissions = list(row.permissions)
+        permissions = current_permission_keys(row.permissions)
         system_role = "user"
         policies = [{"name": name, "value": value} for name, value in row.policies]
         workspace_root_dir = workspace_root_dir_of(row.policy_value(POLICY_WORKSPACE_ROOT_DIR))
@@ -272,10 +278,7 @@ async def patch_user_role(
         description = _clean_description(body.description)
     avatar_icon: str | None | object = ...
     if "avatar_icon" in body.model_fields_set:
-        from octop.infra.users.profile_avatar import clean_avatar_icon, delete_profile_avatar
-
         avatar_icon = clean_avatar_icon(body.avatar_icon)
-        delete_profile_avatar(server.services.paths.role_avatars_dir, user_role_id)
     if current.is_admin:
         if name is None and description is ... and avatar_icon is ...:
             return _public(server, current)
@@ -290,6 +293,8 @@ async def patch_user_role(
             _name_taken(exc)
             raise
         assert updated is not None
+        if avatar_icon is not ...:
+            delete_profile_avatar(server.services.paths.role_avatars_dir, user_role_id)
         server.services.audit_repo.write(
             actor=actor.username,
             action="user_role.update",
@@ -299,10 +304,7 @@ async def patch_user_role(
 
     permissions: list[str] | None = None
     if body.permissions is not None:
-        try:
-            permissions = validate_permission_keys(body.permissions)
-        except ValueError as exc:
-            raise OctopError(ErrorCode.FORBIDDEN, str(exc), status=400) from exc
+        permissions = permission_keys_for_edit(body.permissions)
         _assert_can_assign(actor, permissions)
     try:
         updated = _repo(server).update(
@@ -317,6 +319,8 @@ async def patch_user_role(
         _name_taken(exc)
         raise
     assert updated is not None
+    if avatar_icon is not ...:
+        delete_profile_avatar(server.services.paths.role_avatars_dir, user_role_id)
     server.services.audit_repo.write(
         actor=actor.username,
         action="user_role.update",
@@ -343,8 +347,6 @@ async def delete_user_role(
             f"role is assigned to {in_use} user(s); reassign them first",
         )
     _repo(server).delete(user_role_id)
-    from octop.infra.users.profile_avatar import delete_profile_avatar
-
     delete_profile_avatar(server.services.paths.role_avatars_dir, user_role_id)
     server.services.audit_repo.write(
         actor=actor.username,
@@ -394,6 +396,4 @@ async def delete_role_avatar(
 ) -> None:
     if _repo(server).get(user_role_id) is None:
         raise OctopError(ErrorCode.NOT_FOUND, "role not found")
-    from octop.infra.users.profile_avatar import delete_profile_avatar
-
     delete_profile_avatar(server.services.paths.role_avatars_dir, user_role_id)

@@ -1,5 +1,6 @@
 import type { HarnessChunk } from "../utils/parseHarnessChunk";
 import type { HitlPendingPayload } from "./types/hitl";
+import i18n from "i18next";
 
 export interface LocalArtifact {
   path: string;
@@ -35,6 +36,18 @@ export interface RuntimeEvent {
   content?: string;
   tool_call_id?: string;
 }
+
+export function localRuntimeErrorMessage(error: string): string {
+  const key = {
+    local_tool_stop_unconfirmed: "chat.localToolStopUnconfirmed",
+    company_model_stream_interrupted: "chat.localReconnectFailed",
+    company_connection_interrupted: "chat.localReconnectFailed",
+    company_mcp_upgrade_required: "chat.localMcpUpgrade",
+    company_mcp_not_available: "chat.localMcpUnavailable",
+    company_mcp_unavailable: "chat.localMcpUnavailable",
+  }[error];
+  return key ? i18n.t(key, { defaultValue: error }) : error;
+}
 export interface RuntimeStart {
   task_id: string;
   thread_id: string;
@@ -43,6 +56,7 @@ export interface RuntimeStart {
   local_attachments?: LocalArtifact[];
   edit_message_id?: string;
   model?: string;
+  mcp_servers?: string[];
   knowledge_base_ids?: string[];
   reasoning_mode?: string;
   reasoning_effort?: string;
@@ -51,6 +65,15 @@ export interface RuntimeStart {
 }
 export interface DesktopRuntimeBridge {
   version: 1;
+  bindSchedule?(params: {
+    cron_id: string;
+    agent_id: string;
+    project_id: string;
+    prompt: string;
+    trigger: string;
+    model?: string;
+    fresh_thread: boolean;
+  }): Promise<void>;
   projects?: import("./desktopProjects").DesktopProjectsBridge;
   /** Read active work without starting tools or requiring project pairing. */
   refreshStatus?(): Promise<{
@@ -71,6 +94,10 @@ export interface DesktopRuntimeBridge {
   }>;
   start(params: RuntimeStart): Promise<{ task_id: string }>;
   cancel(params: { thread_id: string }): Promise<{ status: string }>;
+  setHitlPolicy?(params: {
+    thread_id: string;
+    hitl_policy: { mode: string; tools?: string[] };
+  }): Promise<{ status: string }>;
   resumeHitl?(params: {
     thread_id: string;
     pending_id: string;
@@ -159,6 +186,12 @@ export async function runLocalTurn(
   onStarted?: () => void,
 ): Promise<void> {
   const runtime = requireDesktopRuntime();
+  if (params.mcp_servers?.length) {
+    const status = await runtime.status({ verify_tools: false });
+    if (!status.capabilities?.includes("desktop_mcp_v1")) {
+      throw new Error(i18n.t("chat.localMcpUpgrade"));
+    }
+  }
   return new Promise<void>((resolve, reject) => {
     let finished = false;
     const finish = (error?: Error) => {
@@ -185,7 +218,10 @@ export async function runLocalTurn(
         finish(
           ["failed", "unknown"].includes(event.status ?? "")
             ? new Error(
-                event.error || "本地任务未完成，请检查公司连接和本地工具状态。",
+                localRuntimeErrorMessage(
+                  event.error ||
+                    "本地任务未完成，请检查公司连接和本地工具状态。",
+                ),
               )
             : undefined,
         );

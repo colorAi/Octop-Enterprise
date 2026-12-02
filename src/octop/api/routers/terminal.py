@@ -67,9 +67,9 @@ from starlette.websockets import WebSocketState
 
 from octop.api.common.agent import assert_agent_owner
 from octop.api.common.agent_workspace import resolve_agent_workspace_dir
-from octop.api.deps import get_server, require_permission, resolve_user_from_token
+from octop.api.deps import get_server, require_admin, resolve_user_from_token
+from octop.config import OctopConfig
 from octop.infra.errors import ErrorCode, OctopError
-from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils import posix_compat
 
 logger = logging.getLogger(__name__)
@@ -94,10 +94,18 @@ _TERMINAL_UNSUPPORTED_REASON = (
 )
 
 
-def terminal_supported() -> tuple[bool, str]:
+def terminal_supported(config: OctopConfig | None = None) -> tuple[bool, str]:
     """Return ``(supported, reason_if_unsupported)`` for the PTY WebSocket terminal."""
+    from octop.infra.backend.isolation import isolation_enabled
+
     if os.name != "posix":
         return False, _TERMINAL_UNSUPPORTED_REASON
+    if isolation_enabled(config):
+        return (
+            False,
+            "Server-side web terminal is disabled in containerless enterprise mode; "
+            "use the Octop Desktop Client for local terminal commands.",
+        )
     try:
         import fcntl  # noqa: F401
         import pty  # noqa: F401
@@ -445,7 +453,7 @@ def _arm_detach_cleanup(session: _PtySession) -> None:
 @router.get("/agents/{agent_id}/terminal/context")
 async def terminal_context(
     agent_id: str,
-    user: Any = Depends(require_permission("terminal")),
+    user: Any = Depends(require_admin()),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Return system context for the AI terminal panel."""
@@ -456,8 +464,11 @@ async def terminal_context(
     assert_agent_owner(row, user)
     from octop.infra.backend.isolation import isolation_enabled
 
-    if isolation_enabled() and not user.is_admin:
-        raise OctopError(ErrorCode.FORBIDDEN, "host terminal is unavailable for isolated employees")
+    if isolation_enabled(getattr(server, "config", None)):
+        raise OctopError(
+            ErrorCode.FORBIDDEN,
+            "server terminal is disabled in containerless enterprise mode; use the Octop Desktop Client",
+        )
     # AI-facing path: persisted config value (e.g. ``/.octop/workspaces/<id>``).
     # PTY spawn still uses the host-mapped path via resolve_agent_workspace_dir.
     cfg = server.app_runtime.agent_registry.get_config(agent_id)
@@ -486,7 +497,7 @@ async def terminal_context(
     except Exception:
         pass
 
-    supported, unsupported_reason = terminal_supported()
+    supported, unsupported_reason = terminal_supported(getattr(server, "config", None))
     return {
         "os": os_str,
         "distro": distro,
@@ -528,10 +539,13 @@ async def terminal_ws(
         return
     from octop.infra.backend.isolation import isolation_enabled
 
-    if isolation_enabled() and not user.is_admin:
-        await websocket.close(code=4003, reason="host terminal unavailable for isolated employees")
+    if isolation_enabled(getattr(server, "config", None)):
+        await websocket.close(
+            code=4003,
+            reason="server terminal disabled in containerless enterprise mode",
+        )
         return
-    if not user_has_permission(user, "terminal"):
+    if not user.is_admin:
         await websocket.close(code=4003, reason="permission required")
         return
     assert server.app_runtime is not None
@@ -564,7 +578,7 @@ async def terminal_ws(
         return
     workspace_dir = str(resolve_agent_workspace_dir(server, agent_id))
 
-    supported, unsupported_reason = terminal_supported()
+    supported, unsupported_reason = terminal_supported(getattr(server, "config", None))
     if not supported:
         await websocket.accept()
         await websocket.send_text(json.dumps({"type": "error", "message": unsupported_reason}))

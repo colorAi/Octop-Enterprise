@@ -123,7 +123,7 @@ export default function InvitePage() {
       void refreshServerLabels(res.user.locale);
       setStep(2);
       window.setTimeout(() => {
-        navigate("/chat", { replace: true });
+        navigate("/", { replace: true });
       }, 800);
     } catch (err) {
       message.error(apiErrorMessage(err, t("invite.createFailed"), t));

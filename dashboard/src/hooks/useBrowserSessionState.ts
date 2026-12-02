@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import api from "../api";
-import { bridgeApi } from "../api/modules/bridge";
 import { getWsUrl } from "../api/config";
 import { getAuthToken } from "../api/request";
 import type { BrowserSession, DisplayEnvironment } from "../api/types/browser";
@@ -58,15 +57,10 @@ export interface BrowserSessionState {
 export function useBrowserSessionState(
   conversationId?: string,
   enabled = true,
-  bridgeConnectionId?: string | null,
 ): BrowserSessionState {
   const currentUser = useCurrentUser();
-  const localProfile = resolveBrowserProfile(currentUser?.id);
-  // Peer harness uses the connection-owner profile on the remote instance;
-  // local user-{id} must not filter peer session_update events.
-  const browserProfile = bridgeConnectionId ? null : localProfile;
-  const active =
-    enabled && (bridgeConnectionId != null || browserProfile != null);
+  const browserProfile = resolveBrowserProfile(currentUser?.id);
+  const active = enabled && browserProfile != null;
   const [session, setSession] = useState<BrowserSession | null>(null);
   const [environment, setEnvironment] =
     useState<DisplayEnvironment>("headless-server");
@@ -78,17 +72,12 @@ export function useBrowserSessionState(
   const unmountedRef = useRef(false);
   const conversationIdRef = useRef(conversationId);
   conversationIdRef.current = conversationId;
-  const bridgeIdRef = useRef(bridgeConnectionId);
-  bridgeIdRef.current = bridgeConnectionId;
 
   // ── HTTP fetch (initial + fallback) ──────────────────────────────────
 
   const fetchSessions = useCallback(async () => {
     try {
-      const bridgeId = bridgeIdRef.current;
-      const resp = bridgeId
-        ? await bridgeApi.getBrowserSessions(bridgeId)
-        : await api.getSessions();
+      const resp = await api.getSessions();
       if (unmountedRef.current) return;
       if (resp.ok) {
         setEnvironment(resp.environment);
@@ -102,7 +91,7 @@ export function useBrowserSessionState(
         }
       }
     } catch {
-      // octop-browser / bridge tunnel may be unavailable — ignore
+      // octop-browser may be unavailable — ignore
     }
   }, []);
 
@@ -120,8 +109,7 @@ export function useBrowserSessionState(
 
   const connectWs = useCallback(() => {
     if (unmountedRef.current) return;
-    const bridgeId = bridgeIdRef.current;
-    if (!bridgeId && !browserProfile) return;
+    if (!browserProfile) return;
 
     // Clean up any previous connection
     if (wsRef.current) {
@@ -140,10 +128,7 @@ export function useBrowserSessionState(
       listen_only: "1",
     });
     if (token) params.set("token", token);
-    const wsPath = bridgeId
-      ? `/bridge/connections/${encodeURIComponent(bridgeId)}/browser-stream/ws`
-      : "/browser-stream/ws";
-    const wsUrl = `${getWsUrl(wsPath)}?${params.toString()}`;
+    const wsUrl = `${getWsUrl("/browser-stream/ws")}?${params.toString()}`;
 
     let ws: WebSocket;
     try {
@@ -188,11 +173,8 @@ export function useBrowserSessionState(
           type: string;
         };
         if (msg.type === "session_update") {
-          // Local: scoped to the authenticated user's profile.
-          // Bridge: accept peer session_update as-is (profile ids differ).
           const cid = conversationIdRef.current;
           const shared =
-            bridgeId != null ||
             msg.session_id === browserProfile ||
             msg.conversation_id === browserProfile;
           if (!cid || shared || msg.conversation_id === cid) {
@@ -278,7 +260,7 @@ export function useBrowserSessionState(
         wsRef.current = null;
       }
     };
-  }, [active, fetchSessions, connectWs, bridgeConnectionId]);
+  }, [active, fetchSessions, connectWs]);
 
   // Re-fetch when conversationId changes
   useEffect(() => {

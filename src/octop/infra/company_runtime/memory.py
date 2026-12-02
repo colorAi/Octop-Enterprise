@@ -12,7 +12,7 @@ def with_company_memory[T](server: Any, agent_id: str, operation: Callable[[Any]
     from octop_memory import Memory
 
     registry = server.app_runtime.agent_registry
-    cfg = isolated_config(registry.get_config(agent_id))
+    cfg = isolated_config(registry.get_config(agent_id), config=server.services.config)
     row = server.services.agent_repo.get(agent_id)
     cfg = preserve_memory_layout(cfg, json.loads(row.config_json or "{}") if row else {})
     if isinstance(cfg.get("memory"), dict) and cfg["memory"].get("memory_enabled") is False:

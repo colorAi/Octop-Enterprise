@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -45,40 +44,42 @@ func companyServerURL(s Settings) string {
 
 // App is the Wails service bound to the shell UI.
 type App struct {
-	app              *application.App
-	window           *application.WebviewWindow
-	settingsWindow   *application.WebviewWindow
-	tray             *application.SystemTray
-	store            *settingsStore
-	sleep            *sleepGuard
-	cmd              *exec.Cmd
-	mu               sync.Mutex
-	quitting         bool
-	company          *company.Client
-	companyURL       string
-	companyUI        *companyui.Server
-	companyWindow    *application.WebviewWindow
-	companyMu        sync.Mutex
-	runtimeStartMu   sync.Mutex // Serializes worker startup without blocking previews or account changes.
-	bootID           uint64
-	loginMu          sync.Mutex
-	loginVisible     bool
-	loginSession     *loginHandoff
-	resumeOrigin     string
-	loginBusy        atomic.Bool
-	workspaceNonce   string
-	workspacePath    string
-	workspaceGrant   *company.Grant
-	workspaceError   string
-	workspaceBusy    atomic.Bool
-	companyRuntime   *companyruntime.Process
-	projectStore     *companyprojects.Store
-	projectBrowser   *companyprojects.Browser
-	projectScope     string
-	projectTaskMu    sync.Mutex
-	projectSupported bool
-	runtimeArtifacts map[string]bool
-	runtimeEpoch     uint64
+	app                      *application.App
+	window                   *application.WebviewWindow
+	settingsWindow           *application.WebviewWindow
+	tray                     *application.SystemTray
+	store                    *settingsStore
+	sleep                    *sleepGuard
+	mu                       sync.Mutex
+	quitting                 bool
+	company                  *company.Client
+	companyURL               string
+	companyUI                *companyui.Server
+	companyWindow            *application.WebviewWindow
+	companyMu                sync.Mutex
+	runtimeStartMu           sync.Mutex // Serializes worker startup without blocking previews or account changes.
+	bootID                   uint64
+	loginMu                  sync.Mutex
+	loginVisible             bool
+	loginSession             *loginHandoff
+	resumeOrigin             string
+	loginBusy                atomic.Bool
+	workspaceNonce           string
+	workspacePath            string
+	workspaceGrant           *company.Grant
+	workspaceError           string
+	workspaceBusy            atomic.Bool
+	companyRuntime           *companyruntime.Process
+	projectStore             *companyprojects.Store
+	projectBrowser           *companyprojects.Browser
+	projectScope             string
+	projectTaskMu            sync.Mutex
+	projectSupported         bool
+	projectCapabilitiesKnown bool
+	runtimeArtifacts         map[string]bool
+	activeRuntimeThreads     map[string]bool
+	finishedRuntimeTasks     map[string]bool
+	runtimeEpoch             uint64
 
 	trayClickMu    sync.Mutex
 	lastTrayClick  time.Time
@@ -101,11 +102,6 @@ func (a *App) ServiceShutdown() error {
 	}
 	a.companyMu.Unlock()
 	a.sleep.stop()
-	a.mu.Lock()
-	cmd := a.cmd
-	a.cmd = nil
-	a.mu.Unlock()
-	stopOctop(cmd)
 	return nil
 }
 
@@ -162,6 +158,9 @@ func (a *App) SaveSettings(next Settings) (Settings, error) {
 	if err := a.store.save(next); err != nil {
 		return cur, err
 	}
+	a.companyMu.Lock()
+	a.syncSleepGuardLocked()
+	a.companyMu.Unlock()
 	saved := a.store.get()
 	a.applyDashboardPrefs(saved)
 	return saved, nil
@@ -220,74 +219,15 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-func (a *App) setStatus(msg string) {
-	if a.app == nil {
-		return
-	}
-	a.app.Event.Emit("desktop:status", msg)
-}
-
 func (a *App) boot() {
 	a.mu.Lock()
 	a.bootID++
-	bootID := a.bootID
 	a.mu.Unlock()
-	locale := LocaleEN
-	if a.store != nil {
-		locale = a.store.get().Locale
-	}
 	s := a.store.get()
-	if companyOnly || s.ConnectionMode != "local" {
-		// The bundled employee form is immediately usable, including offline
-		// server editing. There is no preliminary connection screen.
-		if s.CompanyRemember {
-			a.resumeCompanyLogin(companyServerURL(s))
-		}
-		return
-	}
-	if url := os.Getenv("OCTOP_DESKTOP_URL"); url != "" && !companyOnly {
-		a.setStatus(desktopText(locale, copyStatusConnecting))
-		if err := waitHealth(locale, url, 60*time.Second); err != nil {
-			a.setStatus(err.Error())
-			return
-		}
-		a.showBootDashboard(bootID, url)
-		return
-	}
-	a.setStatus(desktopText(locale, copyStatusCheckingRuntime))
-	if err := ensurePortable(locale, a.setStatus); err != nil {
-		a.setStatus(err.Error())
-		return
-	}
-	root := portableDir()
-	a.mu.Lock()
-	if a.bootID != bootID {
-		a.mu.Unlock()
-		return
-	}
-	stopOctop(a.cmd)
-	cmd, err := startOctop(root, s.Port)
-	a.cmd = cmd
-	a.mu.Unlock()
-	if err != nil {
-		a.setStatus(err.Error())
-		return
-	}
-	base := dashboardURL(s.Port)
-	a.setStatus(desktopText(locale, copyStatusStartingService))
-	if err := waitHealth(locale, base, 2*time.Minute); err != nil {
-		a.setStatus(err.Error())
-		return
-	}
-	a.showBootDashboard(bootID, base)
-}
-
-// A slow local startup must not navigate over a newly selected company server.
-func (a *App) showBootDashboard(id uint64, base string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.bootID == id {
-		a.showDashboard(base)
+	// The bundled employee form is immediately usable, including offline
+	// server editing. There is no preliminary connection screen.
+	if s.CompanyRemember {
+		a.resumeCompanyLogin(companyServerURL(s))
 	}
 }
 
@@ -297,12 +237,10 @@ func (a *App) showDashboard(base string) {
 	}
 	a.window.SetURL(base)
 	a.scheduleDragOverlay()
-	s := a.store.get()
 	go func() {
 		time.Sleep(800 * time.Millisecond)
 		a.applyDashboardPrefs(a.store.get())
 	}()
-	a.setStatus(desktopText(s.Locale, copyStatusReady))
 }
 
 func (a *App) hideToTray() {
@@ -393,9 +331,7 @@ func main() {
 		sleep:   &sleepGuard{},
 		company: company.NewClient(),
 	}
-	if companyOnly || store.get().ConnectionMode != "local" {
-		api.companyURL, _ = company.BaseURL(companyServerURL(store.get()))
-	}
+	api.companyURL, _ = company.BaseURL(companyServerURL(store.get()))
 	var singleInstance *application.SingleInstanceOptions
 	if runtime.GOOS == "windows" {
 		// An installer launch or second shortcut should restore the existing
@@ -434,10 +370,8 @@ func main() {
 		},
 	})
 	api.app = app
-	if companyOnly {
-		// Start preparation only after the single-instance check has succeeded.
-		go func() { _, _ = ensureCompanyPortable() }()
-	}
+	// Start preparation only after the single-instance check has succeeded.
+	go func() { _, _ = ensureCompanyPortable() }()
 	attachOpenURLEventListener(app, api.OpenExternal)
 	attachDesktopEventListener(app, &connectionEventListener{app: api})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
@@ -447,11 +381,8 @@ func main() {
 		}
 	})
 
-	initialURL := "/"
-	if companyOnly || store.get().ConnectionMode != "local" {
-		initialURL = "/login.html"
-		api.loginVisible = true
-	}
+	initialURL := "/login.html"
+	api.loginVisible = true
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:                 "main",
 		Title:                desktopProductName(store.get().Locale),

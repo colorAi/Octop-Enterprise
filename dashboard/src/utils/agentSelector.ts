@@ -1,20 +1,16 @@
-import {
-  groupExpertsByConnection,
-  type ExpertConnectionGroup,
-  type RemoteGroupable,
-} from "./remoteExpert";
 import { isOwnedExpert, type SharedExpertAccess } from "./sharedExpert";
 
-export function labelSelectorGroups<T extends RemoteGroupable>(
+export interface SelectorGroup<T> {
+  key: string;
+  label: string;
+  agents: T[];
+}
+
+export function labelSelectorGroups<T>(
   agents: T[],
   kindLabel: string,
-  formatRemote: (connectionName: string) => string,
-): ExpertConnectionGroup<T>[] {
-  return groupExpertsByConnection(agents, kindLabel).map((group) => {
-    if (group.key === "local") return { ...group, label: kindLabel };
-    const name = group.label.trim() || group.key;
-    return { ...group, label: formatRemote(name) };
-  });
+): SelectorGroup<T>[] {
+  return agents.length > 0 ? [{ key: "local", label: kindLabel, agents }] : [];
 }
 
 export function showSelectorGroupLabels(

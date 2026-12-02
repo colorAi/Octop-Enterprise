@@ -472,7 +472,6 @@ async def test_new_directory_user_gets_the_preset_role_template(
     # helper the production path uses — otherwise a bug inside that helper is
     # invisible to this test.
     assert sorted(row.permissions) == [
-        "channels",
         "connectors",
         "experts",
         "knowledge_bases",

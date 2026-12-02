@@ -61,6 +61,13 @@ def save_checkpoint(
     )
 
 
+def clear_model_streams(conn: Any, task: str) -> None:
+    conn.execute(
+        "DELETE FROM company_runtime_operations WHERE task_id=? AND operation_id LIKE ?",
+        (task, "model-stream:%"),
+    )
+
+
 class CompanyRuntimeRepo:
     def __init__(self, db: DatabasePool) -> None:
         self.db = db
@@ -162,9 +169,16 @@ class CompanyRuntimeRepo:
                     or existing["device_id"] != device_id
                     or existing["request_json"] != encode(request)
                     or existing["installation_hash"] not in (None, installation_hash)
+                    or (task_id.startswith("sjob_") and existing["recovery_hash"] != recovery_hash)
                 ):
                     raise RuntimeConflict("task_identity_conflict")
                 return dict(existing)
+            if task_id.startswith("sjob_"):
+                if self.db.dialect != "postgresql":
+                    raise RuntimeConflict("desktop_schedules_unavailable")
+                from octop.infra.db.repos.desktop_cron import authorize_scheduled_start
+
+                authorize_scheduled_start(conn, task_id, owner, installation_hash, request)
             if (
                 project
                 and conn.execute(
@@ -405,6 +419,7 @@ class CompanyRuntimeRepo:
                 "WHERE task_id=? AND status='running'",
                 (int(time.time()), task_id),
             )
+            clear_model_streams(conn, task_id)
 
     def has_active_tasks(self, owner_user_id: int) -> bool:
         with self.db.connect() as conn:
@@ -439,6 +454,7 @@ class CompanyRuntimeRepo:
                 "UPDATE company_runtime_tasks SET status=?,updated_at=? WHERE task_id=?",
                 (status, int(time.time()), task_id),
             )
+            clear_model_streams(conn, task_id)
 
     def checkpoint(
         self, thread: str, namespace: str, checkpoint_id: str | None
@@ -525,12 +541,18 @@ class CompanyRuntimeRepo:
                 )
 
     def begin_operation(
-        self, task: str, operation: str, request_hash: str
+        self, task: str, operation: str, request_hash: str, *, require_active: bool = False
     ) -> dict[str, Any] | None:
         with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE company_runtime_tasks SET updated_at=updated_at WHERE task_id=?", (task,)
             )
+            if require_active:
+                current = conn.execute(
+                    "SELECT status FROM company_runtime_tasks WHERE task_id=?", (task,)
+                ).fetchone()
+                if not current or current["status"] != "running":
+                    raise RuntimeConflict("task_not_running")
             row = conn.execute(
                 "SELECT * FROM company_runtime_operations WHERE task_id=? AND operation_id=?",
                 (task, operation),
@@ -544,6 +566,24 @@ class CompanyRuntimeRepo:
                 (task, operation, request_hash),
             )
         return None
+
+    def store_model_page(self, task: str, operation: str, page: int, lines: list[str]) -> None:
+        with self.db.transaction() as conn:
+            # Serialize with terminal cleanup so a late producer cannot recreate a page.
+            updated = conn.execute(
+                "UPDATE company_runtime_tasks SET updated_at=updated_at WHERE task_id=? AND status='running'",
+                (task,),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeConflict("task_not_running")
+            conn.execute(
+                "INSERT INTO company_runtime_operations VALUES(?,?,?,'completed',?)",
+                (task, f"{operation}:page:{page}", "", encode(lines)),
+            )
+            conn.execute(
+                "UPDATE company_runtime_operations SET result_json=? WHERE task_id=? AND operation_id=? AND status='running'",
+                (encode({"pages": page + 1}), task, operation),
+            )
 
     def finish_operation(self, task: str, operation: str, result: Any) -> None:
         with self.db.transaction() as conn:
@@ -640,12 +680,48 @@ class CompanyRuntimeRepo:
                 "UPDATE company_runtime_tasks SET device_id=?,status=?,updated_at=? WHERE task_id=?",
                 (device_id, status, int(time.time()), task_id),
             )
+            clear_model_streams(conn, task_id)
             conn.execute(
                 "UPDATE company_runtime_threads SET device_id=? WHERE thread_id=? "
                 "AND NOT EXISTS (SELECT 1 FROM company_runtime_tasks WHERE thread_id=? AND id>?)",
                 (device_id, task["thread_id"], task["thread_id"], task["id"]),
             )
         return {**dict(task), "device_id": device_id, "status": status}
+
+    def stopped_turns(self, thread_id: str, page_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Attach a stop to its last message, including steers and pre-receipt clients."""
+        if not page_ids:
+            return []
+        placeholders = ",".join("?" for _ in page_ids)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "WITH turns AS ("
+                "SELECT t.task_id,t.status,m.seq,LEAD(m.seq) OVER (ORDER BY m.seq) AS next_seq "
+                "FROM company_runtime_tasks t JOIN thread_messages m ON m.thread_id=t.thread_id "
+                "AND m.message_id=t.task_id || '_user' WHERE t.thread_id=?), "
+                "stops AS (SELECT task_id,(SELECT m.message_id FROM thread_messages m "
+                "WHERE m.thread_id=? AND m.seq>=turns.seq "
+                "AND (turns.next_seq IS NULL OR m.seq<turns.next_seq) "
+                "ORDER BY m.seq DESC LIMIT 1) AS anchor FROM turns WHERE status='cancelled') "
+                "SELECT s.task_id,s.anchor,e.payload FROM stops s LEFT JOIN company_runtime_events e "
+                "ON e.task_id=s.task_id AND e.event_id=s.task_id || '_stopped' "
+                f"WHERE s.anchor IN ({placeholders})",
+                (thread_id, thread_id, *page_ids),
+            ).fetchall()
+        turns = []
+        for row in rows:
+            receipt = json.loads(row["payload"]) if row["payload"] else {}
+            # Editing a steer can remove the interrupted branch while retaining its initial user.
+            if receipt.get("after_message_id", row["anchor"]) != row["anchor"]:
+                continue
+            turns.append(
+                {
+                    "task_id": row["task_id"],
+                    "after_message_id": row["anchor"],
+                    "content": receipt.get("content", []),
+                }
+            )
+        return turns
 
     def artifact_turns(self, thread_id: str) -> list[dict[str, Any]]:
         """Reconstruct turn ownership from receipts, including old cumulative clients.

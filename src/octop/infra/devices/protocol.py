@@ -48,6 +48,7 @@ class DeviceSelection(Frame):
 
 
 class Hello(Frame):
+    installation_scoped: bool = False
     type: Literal["pair", "hello"]
     credential: str = Field(min_length=32, max_length=128)
     protocol_version: Literal[1, 2]

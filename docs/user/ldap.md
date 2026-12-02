@@ -223,7 +223,7 @@ memberOf: cn=admin,ou=groups,dc=example,dc=org
 
 ### 3.2 启动 Octop（独立 HOME，避免污染现有实例）
 
-用独立 `HOME` + `OCTOP_HOME` 起一个一次性实例，数据库与向导密码都落在临时目录：
+用独立 `HOME` + `OCTOP_HOME` 起一个一次性实例，向导密码写入临时目录。先准备独立的空 PostgreSQL 数据库和对应连接 URL：
 
 ```bash
 cd <repo 根目录>
@@ -235,36 +235,36 @@ OCTOP_HOME="$RUNTIME/home/.octop" \
 uv run octop run --host 127.0.0.1 --port 8799
 ```
 
-首次启动会打印一次性的设置向导密码，同时写入 `$RUNTIME/home/octop-login.txt`：
+首次启动会打印一次性的设置向导密码，同时写入 `$RUNTIME/home/.octop/octop-login.txt`：
 
 ```
 ╔══════════════════════════════════════════════════════════╗
 ║  Octop first-run wizard password (one-time use):          ║
 ║  xxxxxxxxxxxxxxxxxxxx                                     ║
-║  File: ~/octop-login.txt                                  ║
+║  File: ~/.octop/octop-login.txt                                  ║
 ╚══════════════════════════════════════════════════════════╝
 ```
 
 ### 3.3 完成初始化向导
 
-**方式 A：浏览器向导（最简单）** — 打开 `http://127.0.0.1:8799`，粘贴上面的向导密码，按提示选数据库（SQLite 即可）、创建管理员账号、完成。
+**方式 A：浏览器向导（最简单）** — 打开 `http://127.0.0.1:8799`，粘贴上面的向导密码，按提示填写 PostgreSQL 连接信息、创建管理员账号、完成。
 
 **方式 B：脚本化（可复现，下述命令均已验证）**
 
 ```bash
 API=http://127.0.0.1:8799/api
 RUNTIME=/tmp/octop-ldap-dev
-PW=$(head -1 "$RUNTIME/home/octop-login.txt")
+PW=$(head -1 "$RUNTIME/home/.octop/octop-login.txt")
 
 # 1) 校验向导密码 → 拿到一次性 wizard_token
 TOK=$(curl -sS -X POST "$API/setup/verify-password" \
   -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["wizard_token"])')
 
-# 2) 绑定控制面数据库（SQLite）
-curl -sS -X POST "$API/setup/database" -H 'Content-Type: application/json' \
-  -H "Authorization: Bearer $TOK" -d '{"driver":"sqlite"}'
-# → {"ok":true,"driver":"sqlite"}
+# 2) 绑定测试用 PostgreSQL 数据库，先在当前终端设置 OCTOP_DATABASE_URL
+python3 -c 'import json, os; print(json.dumps({"driver": "postgresql", "url": os.environ["OCTOP_DATABASE_URL"]}))' | \
+  curl -sS -X POST "$API/setup/database" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $TOK" --data-binary @-
 
 # 3) 创建初始管理员（密码需满足强度策略：≥8 位且含字母与数字）
 curl -sS -X POST "$API/setup/initial-admin" -H 'Content-Type: application/json' \

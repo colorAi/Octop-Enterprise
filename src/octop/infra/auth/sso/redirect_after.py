@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-_DEFAULT_REDIRECT_AFTER = "/chat"
+_DEFAULT_REDIRECT_AFTER = "/"
 
 
 def sanitize_redirect_after(path: str | None, *, default: str = _DEFAULT_REDIRECT_AFTER) -> str:

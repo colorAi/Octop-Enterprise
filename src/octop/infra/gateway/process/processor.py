@@ -30,6 +30,7 @@ from octop.infra.agents.teams.team_manager import (
 from octop.infra.agents.teams.team_manager import (
     stamp_team_host_chunk as _maybe_stamp_team_host,
 )
+from octop.infra.backend.isolation import require_personal_server_execution
 from octop.infra.errors import OctopError
 from octop.infra.gateway.cli.events import message_event_to_cli_chunks
 from octop.infra.gateway.hitl.coordinator import (
@@ -623,6 +624,7 @@ class GlobalProcessor:
     # -- IM channel entry (MessageEvent stream) --------------------------------
 
     async def __call__(self, msg: InboundMessage) -> AsyncIterator[MessageEvent]:
+        require_personal_server_execution(getattr(self._agent_manager, "octop_config", None))
         if self.execution is not None and self.execution.should_submit:
             async for event in self.execution.inbound(msg, mode="channel"):
                 yield event
@@ -943,6 +945,7 @@ class GlobalProcessor:
         IM channels use :meth:`__call__` → ``project_stream`` → ``MessageEvent``
         (e.g. DingTalk ``BaseChannel.handle_inbound``).
         """
+        require_personal_server_execution(getattr(self._agent_manager, "octop_config", None))
         if self.execution is not None and self.execution.should_submit:
             async for frame in self.execution.inbound(msg, mode="dashboard"):
                 yield frame
@@ -1300,6 +1303,7 @@ class GlobalProcessor:
         decisions: list[dict[str, Any]],
     ) -> AsyncIterator[dict[str, Any]]:
         """Resume a dashboard HITL turn with the normal history bookkeeping."""
+        require_personal_server_execution(getattr(self._agent_manager, "octop_config", None))
         if self.execution is not None and self.execution.should_submit:
             async for frame in self.execution.resume(
                 agent_id=agent_id, thread_id=thread_id, user_id=user_id, decisions=decisions

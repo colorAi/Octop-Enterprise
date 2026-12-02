@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 import platform
 import runpy
@@ -35,7 +36,7 @@ def main() -> None:
     launcher["_bootstrap"]()
     for module in (
         "octop.company_runtime",
-        "octop_harness",
+        "octop.engine",
         "openpyxl",
         "docx",
         "pptx",
@@ -44,9 +45,36 @@ def main() -> None:
         "pandas",
     ):
         importlib.import_module(module)
-    harness_version = importlib.metadata.version("octop-harness")
-    if harness_version != "1.0.3":
-        raise SystemExit(f"Expected locked octop-harness 1.0.3, got {harness_version}")
+    if importlib.util.find_spec("octop_harness") is not None:
+        raise SystemExit("Slim client runtime must not bundle octop-harness")
+    import octop.engine
+
+    engine_version = octop.engine.ENGINE_VERSION
+    if engine_version != "1.1.0":
+        raise SystemExit(f"Expected octop.engine 1.1.0, got {engine_version}")
+    rules_yaml = root / "packages/octop/engine/rules/dangerous_shell_commands.yaml"
+    if not rules_yaml.is_file():
+        raise SystemExit(f"Missing bundled guard rules YAML: {rules_yaml}")
+    if not octop.engine.list_guard_rule_catalog():
+        raise SystemExit("Bundled tool guard rules catalog loaded empty")
+    ipc_probe = subprocess.run(
+        [sys.executable, "-X", "utf8", "-u", str(root / "launch.py"), "company-runtime"],
+        input='{"id":"smoke-status","method":"status","params":{}}\n',
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    ipc_lines = [line for line in ipc_probe.stdout.splitlines() if line.strip()]
+    if not ipc_lines:
+        raise SystemExit(f"company-runtime IPC returned no status output: {ipc_probe.stderr}")
+    ipc_reply = json.loads(ipc_lines[0])
+    if (
+        ipc_reply.get("id") != "smoke-status"
+        or "error" in ipc_reply
+        or (ipc_reply.get("result") or {}).get("protocol_version") != 1
+    ):
+        raise SystemExit(f"Unexpected company-runtime IPC status reply: {ipc_reply}")
     system = "windows" if sys.platform == "win32" else sys.platform
     arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(
         platform.machine().lower()
@@ -141,7 +169,7 @@ def main() -> None:
         "platform": system,
         "arch": arch,
         "python_version": platform.python_version(),
-        "harness_version": harness_version,
+        "engine_version": engine_version,
         "smoke_test_passed": True,
     }
     (root / "company-runtime-build.json").write_text(json.dumps(record, indent=2) + "\n")

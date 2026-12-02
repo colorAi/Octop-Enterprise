@@ -1,9 +1,4 @@
-import {
-  bridgeAgentHeaders,
-  request,
-  requestBlob,
-  requestUpload,
-} from "../request";
+import { request, requestBlob, requestUpload } from "../request";
 
 export interface KnowledgeLimits {
   max_bases_per_owner: number;
@@ -119,10 +114,8 @@ export const DEFAULT_KNOWLEDGE_LIMITS: KnowledgeLimits = {
 };
 
 export const knowledgeBasesApi = {
-  getCapability: (agentId?: string | null) =>
-    request<KnowledgeCapability>("/knowledge-bases/capability", {
-      headers: bridgeAgentHeaders(agentId),
-    }),
+  getCapability: (_agentId?: string | null) =>
+    request<KnowledgeCapability>("/knowledge-bases/capability"),
 
   setFeature: (body: {
     enabled: boolean;
@@ -139,10 +132,8 @@ export const knowledgeBasesApi = {
       body: JSON.stringify(body),
     }),
 
-  list: (agentId?: string | null) =>
-    request<KnowledgeBase[]>("/knowledge-bases", {
-      headers: bridgeAgentHeaders(agentId),
-    }),
+  list: (_agentId?: string | null) =>
+    request<KnowledgeBase[]>("/knowledge-bases"),
   getEmbeddingOptions: (opts?: { allOnnx?: boolean }) =>
     request<KnowledgeEmbeddingOptions>(
       opts?.allOnnx

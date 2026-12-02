@@ -110,11 +110,64 @@ async def test_chat_retrieval_rechecks_grants_after_revocation(company, monkeypa
 def test_existing_v29_database_is_upgraded_without_losing_knowledge(company):
     pool, services, _admin, _employee, _other, base, shared = company
     with pool.transaction() as conn:
-        conn.execute("DROP TABLE employee_knowledge_bases")
+        for trigger in (
+            "group_expert_tools_insert",
+            "group_expert_tools_update",
+            "group_expert_tools_delete",
+            "group_expert_binding_agent_update",
+            "group_expert_binding_agent_delete",
+            "group_expert_binding_owner",
+            "group_expert_binding_user",
+            "group_expert_binding_department_update",
+            "group_expert_binding_department_delete",
+            "group_expert_users_insert",
+            "group_expert_users_update",
+            "group_expert_users_delete",
+            "group_expert_user_policies_insert",
+            "group_expert_user_policies_update",
+            "group_expert_user_policies_delete",
+            "group_expert_expert_assignments_insert",
+            "group_expert_expert_assignments_delete",
+            "group_expert_employee_resource_scopes_insert",
+            "group_expert_employee_resource_scopes_update",
+            "group_expert_employee_resource_scopes_delete",
+            "group_expert_department_insert",
+            "group_expert_department_update",
+            "group_expert_department_delete",
+            "group_expert_source_identity_0",
+            "group_expert_source_identity_1",
+            "group_expert_source_identity_2",
+            "group_expert_source_identity_3",
+            "group_expert_source_identity_4",
+            "group_expert_node_generation",
+            "group_expert_provider_insert",
+            "group_expert_provider_update",
+            "group_expert_provider_delete",
+        ):
+            conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        for table in (
+            "group_expert_tool_versions",
+            "group_expert_binding_revocations",
+            "group_expert_management_receipts",
+            "group_expert_call_authorizations",
+            "group_expert_control_receipts",
+            "group_expert_controls",
+            "group_expert_calls",
+            "group_expert_source_versions",
+            "group_expert_provider_versions",
+            "group_expert_outbox",
+            "group_expert_authorizations",
+            "group_expert_scopes",
+            "company_runtime_checkpoint_heads",
+            "company_project_threads",
+            "company_projects",
+            "employee_knowledge_bases",
+        ):
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
         conn.execute("UPDATE _schema_version SET version = 29")
     run_migrations(pool)
     run_migrations(pool)
     assert {row.id for row in services.knowledge_repo.list_all()} == {base.id, shared.id}
     with pool.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 30
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 36
         assert conn.execute("SELECT COUNT(*) FROM employee_knowledge_bases").fetchone()[0] == 0

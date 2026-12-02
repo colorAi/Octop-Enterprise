@@ -53,6 +53,33 @@ func TestMigrateIdempotentAndConstraints(t *testing.T) {
 
 }
 
+func TestInstallationRejectsForeignAndUnmarkedSchema21(t *testing.T) {
+	st := testdb.Open(t, testdb.New(t))
+	ctx := context.Background()
+	var original string
+	if err := st.Pool.QueryRow(ctx, "SELECT installation_id FROM _octop_im_installation_v1").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	st.InstallationID = original + "-different"
+	if err := st.CheckShape(ctx); err == nil {
+		t.Fatal("accepted a different installation")
+	}
+	if _, err := st.Migrate(ctx); err == nil {
+		t.Fatal("migrated a different installation")
+	}
+	if _, err := st.Pool.Exec(ctx, "DROP TABLE _octop_im_installation_v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Migrate(ctx); err == nil {
+		t.Fatal("adopted unmarked communication schema")
+	}
+	var version int
+	var missing bool
+	if err := st.Pool.QueryRow(ctx, "SELECT MAX(version), to_regclass('_octop_im_installation_v1') IS NULL FROM schema_migrations").Scan(&version, &missing); err != nil || version != 21 || !missing {
+		t.Fatalf("legacy storage changed: %d %v %v", version, missing, err)
+	}
+}
+
 func TestEmitSyncSequence(t *testing.T) {
 	dsn := testdb.New(t)
 	ctx := context.Background()

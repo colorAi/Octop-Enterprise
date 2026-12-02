@@ -152,13 +152,13 @@ export default function LocalWorkspaceSettings() {
                 {t("devices.workspaceClear")}
               </Button>
             )}
-            {!online && (
-              <Button disabled={desktop.busy} onClick={desktop.retry}>
-                {t("common.retry")}
-              </Button>
-            )}
           </Space>
         </>
+      )}
+      {!online && (
+        <Button disabled={desktop.busy} onClick={desktop.retry}>
+          {t("common.retry")}
+        </Button>
       )}
       <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
         {t("devices.workspaceConsent")}
@@ -277,7 +277,7 @@ export default function LocalWorkspaceSettings() {
       {desktop.enabled === false && (
         <Alert type="info" message={t("devices.disabled")} />
       )}
-      {desktop.error && !multiProject && (
+      {desktop.error && (!multiProject || !online) && (
         <Alert
           type="warning"
           showIcon

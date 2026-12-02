@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from octop.api.common.agent import assert_agent_owner
-from octop.api.deps import current_user, get_server
+from octop.api.deps import current_user, get_server, require_legacy_workspace
 from octop.infra.agents.manager import AgentCreateSpec
 from octop.infra.agents.teams import (
     TEAM_KIND,
@@ -19,7 +19,7 @@ from octop.infra.agents.teams import (
 )
 from octop.infra.errors import ErrorCode, OctopError
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_legacy_workspace)])
 
 
 class TeamCreateBody(BaseModel):
@@ -92,7 +92,7 @@ async def create_team(
         member_ids=member_ids,
         mcp_servers=[],
     )
-    row = await server.app_runtime.agent_registry.create(spec)
+    row = await server.app_runtime.agent_registry.create(spec, actor=user.username)
     return cast(
         dict[str, Any],
         teams.team_payload(server.app_runtime.agent_registry.get_row(row.agent_id) or row),
@@ -175,4 +175,4 @@ async def delete_team(
 ) -> None:
     _require_owned_team(server, user, team_id)
     assert server.app_runtime is not None
-    await server.app_runtime.agent_registry.delete(team_id)
+    await server.app_runtime.agent_registry.delete(team_id, actor=user.username)

@@ -12,7 +12,7 @@ def test_root_help_lists_groups() -> None:
     result = runner.invoke(cli, ["--help"])
     assert result.exit_code == 0
     out = result.output
-    for grp in ("service", "user", "agent", "chat", "channel", "cron", "provider", "admin"):
+    for grp in ("service", "user", "agent", "chat", "cron", "provider", "admin"):
         assert grp in out
 
 
@@ -36,21 +36,6 @@ def test_admin_rotate_jwt_help() -> None:
     runner = CliRunner()
     result = runner.invoke(cli, ["admin", "rotate-jwt-secret", "--help"])
     assert result.exit_code == 0
-
-
-def test_channel_group_lists_test_subcommand() -> None:
-    """Plan §13.6 requires ``channel test`` subcommand."""
-    runner = CliRunner()
-    result = runner.invoke(cli, ["channel", "--help"])
-    assert result.exit_code == 0
-    assert "test" in result.output
-
-
-def test_channel_test_help() -> None:
-    runner = CliRunner()
-    result = runner.invoke(cli, ["channel", "test", "--help"])
-    assert result.exit_code == 0
-    assert "--agent" in result.output
 
 
 def test_provider_group_lists_test_subcommand() -> None:
@@ -77,69 +62,12 @@ def test_root_help_lists_global_options() -> None:
         assert opt in out
 
 
-def test_channel_list_uses_root_agent_fallback(monkeypatch) -> None:
-    """``--agent`` is no longer required on subcommands; the root option
-    (or OCTOP_AGENT env) supplies a fallback when not given inline."""
-    captured: dict[str, str] = {}
-
-    def _fake_resolve(*a, **k) -> int:
-        return 1
-
-    def _fake_list(agent_id, *, home=None):
-        captured["agent_id"] = agent_id
-        return []
-
-    import octop.cli.commands.channel as channel_cmd
-    from octop.cli.support import offline_ops as offline_mod
-
-    monkeypatch.setattr(channel_cmd, "resolve_cli_acting_user_id", _fake_resolve)
-    monkeypatch.setattr(offline_mod, "list_channels_offline", _fake_list)
-
-    runner = CliRunner()
-    # No --agent on the subcommand; root --agent supplies it.
-    result = runner.invoke(cli, ["--agent", "AID-FROM-ROOT", "channel", "list"])
-    assert result.exit_code == 0, result.output
-    assert captured["agent_id"] == "AID-FROM-ROOT"
-
-
-def test_channel_list_without_agent_errors() -> None:
-    """When neither root --agent nor subcommand --agent is set, exit 2."""
+def test_channel_command_is_retired() -> None:
+    """External IM channels command is retired in Octop Enterprise."""
     runner = CliRunner()
     result = runner.invoke(cli, ["channel", "list"])
     assert result.exit_code == 2
-    assert "agent" in result.output.lower()
-
-
-def test_channel_list_json_emits_dump(monkeypatch) -> None:
-    """Plan §13.1: root ``--json`` flips list-style output to JSON.
-
-    Asserts the rendered output is valid JSON (no Rich box characters)
-    and round-trips to the original payload.
-    """
-    import json as _json
-
-    payload = [{"id": "01", "kind": "feishu", "enabled": True}]
-
-    def _fake_resolve(*a, **k) -> int:
-        return 1
-
-    def _fake_list(agent_id, *, home=None):
-        return payload
-
-    import octop.cli.commands.channel as channel_cmd
-    from octop.cli.support import offline_ops as offline_mod
-
-    monkeypatch.setattr(channel_cmd, "resolve_cli_acting_user_id", _fake_resolve)
-    monkeypatch.setattr(offline_mod, "list_channels_offline", _fake_list)
-
-    runner = CliRunner()
-    result = runner.invoke(cli, ["--json", "--agent", "AID", "channel", "list"])
-    assert result.exit_code == 0, result.output
-    # Pure JSON output — no Rich table borders
-    assert "─" not in result.output
-    assert "│" not in result.output
-    parsed = _json.loads(result.output.strip())
-    assert parsed == payload
+    assert "No such command" in result.output
 
 
 def test_user_list_json_emits_dump(monkeypatch) -> None:

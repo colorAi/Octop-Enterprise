@@ -127,7 +127,7 @@ it("labels employee browser history without adding project controls", () => {
         agents={agents}
         onNewChat={vi.fn()}
         onSelect={vi.fn()}
-        onOpenServerHistory={refresh}
+        onRefreshWebHistory={refresh}
       >
         <span>网页会话列表</span>
       </ProjectNavigation>
@@ -138,7 +138,9 @@ it("labels employee browser history without adding project controls", () => {
   expect(
     screen.queryByRole("button", { name: "添加项目文件夹" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "chat.refreshWebHistory" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "chat.refreshWebHistory" }),
+  );
   expect(refresh).toHaveBeenCalledOnce();
 });
 
@@ -210,66 +212,89 @@ it("selects a conversation with its original project and expert", async () => {
     agent_id: "designer",
   });
 });
-it("opens synced history on a desktop without a local project", () => {
-  p.state = {
-    supported: true,
-    current_project_id: "",
-    projects: {},
-    threads: {},
-  };
-  const refresh = vi.fn();
-  const select = vi.fn();
-  const unused = vi.fn();
-  render(
-    <MemoryRouter>
-      <ChatSidebarPanel
-        isMobile={false}
-        sidebarOpen
-        sidebarWidth={260}
-        agents={[]}
-        historyAgents={[{ ...agents[0], state: "stopped" }]}
-        sessions={[
-          {
-            id: "synced-thread",
-            threadId: "synced-thread",
-            name: "已同步的聊天",
-            updatedAt: null,
-            channelType: "dashboard",
-            hasMessages: true,
-            executionLocation: "desktop",
-          },
-        ]}
-        activeThreadId={null}
-        resolvedAgentId="writer"
-        sessionsHasMore={false}
-        sessionsLoadingMore={false}
-        onRefreshSessions={refresh}
-        onLoadMoreSessions={unused}
-        onFetchAllSessions={unused}
-        onSelectSession={select}
-        onAgentSelect={unused}
-        onNewChatWithAgent={unused}
-        onDeleteSession={unused}
-        onRenameSession={unused}
-        onPinSession={unused}
-        onForkSession={unused}
-        onSidebarOpenChange={unused}
-        onSidebarResizeStart={unused}
-        navEmbedded
-      />
-    </MemoryRouter>,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "chat.serverHistory" }));
-  expect(refresh).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByText("已同步的聊天"));
-  expect(select).toHaveBeenCalledWith("synced-thread", "writer");
-  expect(p.select).not.toHaveBeenCalled();
-  expect(threads).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "chat.backToProjects" }));
-  expect(
-    screen.getByRole("button", { name: "添加项目文件夹" }),
-  ).toBeInTheDocument();
-});
+it.each([
+  { empty: true, navEmbedded: true },
+  { empty: true, navEmbedded: false },
+  { empty: false, navEmbedded: true },
+  { empty: false, navEmbedded: false },
+])(
+  "uses only project folders in the desktop sidebar (empty=$empty, embedded=$navEmbedded)",
+  async ({ empty, navEmbedded }) => {
+    if (empty)
+      p.state = {
+        supported: true,
+        current_project_id: "",
+        projects: {},
+        threads: {},
+      };
+    const refresh = vi.fn();
+    const select = vi.fn();
+    const unused = vi.fn();
+    render(
+      <MemoryRouter>
+        <ChatSidebarPanel
+          isMobile={false}
+          sidebarOpen
+          sidebarWidth={260}
+          agents={agents}
+          sessions={[
+            {
+              id: "synced-thread",
+              threadId: "synced-thread",
+              name: "已同步的聊天",
+              updatedAt: null,
+              channelType: "dashboard",
+              hasMessages: true,
+              executionLocation: "desktop",
+            },
+          ]}
+          activeThreadId={null}
+          resolvedAgentId="writer"
+          sessionsHasMore={false}
+          sessionsLoadingMore={false}
+          onRefreshSessions={refresh}
+          onLoadMoreSessions={unused}
+          onFetchAllSessions={unused}
+          onSelectSession={select}
+          onAgentSelect={unused}
+          onNewChatWithAgent={unused}
+          onDeleteSession={unused}
+          onRenameSession={unused}
+          onPinSession={unused}
+          onForkSession={unused}
+          onSidebarOpenChange={unused}
+          onSidebarResizeStart={unused}
+          navEmbedded={navEmbedded}
+        />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: /chat\.serverHistory|服务器聊天记录|server chat history/i,
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("已同步的聊天")).not.toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "添加项目文件夹" }),
+    ).toBeInTheDocument();
+    if (empty) {
+      expect(threads).not.toHaveBeenCalled();
+    } else {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /品牌设计图/ }),
+      );
+      await waitFor(() =>
+        expect(select).toHaveBeenCalledWith("a2", "designer"),
+      );
+      expect(p.select).toHaveBeenCalledWith({
+        project_id: "A",
+        thread_id: "a2",
+        agent_id: "designer",
+      });
+    }
+  },
+);
 it("starts with the expert selected on a different folder and passes its explicit project", async () => {
   const start = vi.fn();
   show({ onNewChat: start });

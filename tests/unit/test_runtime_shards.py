@@ -1,5 +1,4 @@
 import asyncio
-import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -186,9 +185,10 @@ def runtime(services, repo, user):
     control = RuntimeShards(server)
     registry.runtime_shards = control
     registry.runtime_last_used[str(user)] = time.monotonic() - 600
-    backend = Mock()
-    registry._isolated_backends[json.dumps([{"agent_id": str(user)}])] = backend
-    return registry, service, control, backend
+    hm = registry._harness_manager
+    hm.create_agent(SimpleNamespace(workspace_dir=None, skills_dir=None), agent_id=str(user))
+    hm.aremove_agent.reset_mock()
+    return registry, service, control, hm
 
 
 @pytest.mark.asyncio
@@ -262,14 +262,13 @@ async def test_sandbox_denial_keeps_agent_enabled_and_reload_pending(shards, mon
 @pytest.mark.asyncio
 async def test_idle_unloads_without_stopping_agent_or_deleting_workspace(shards):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     original = services.agent_repo.get(str(users[0]))
     try:
         async with control.activity(users[0]):
             assert await control.reap() == []
         assert await control.reap() == [str(users[0])]
-        backend.hibernate.assert_called_once()
-        backend.destroy.assert_not_called()
+        hm.aremove_agent.assert_awaited_once_with(str(users[0]))
         assert registry.runtime_last_used == {}
         assert services.agent_repo.get(str(users[0])).last_state == original.last_state
     finally:
@@ -283,13 +282,18 @@ async def test_idle_unloads_without_stopping_agent_or_deleting_workspace(shards)
 )
 async def test_memory_pressure_on_other_worker_reclaims_only_quiescent_runtime(shards, busy):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     memory = 256 * 1024**2
     token = repo.reserve_sandbox("worker", "boot", str(users[0]), "one", memory)
     repo.reserve_sandbox("worker2", "boot", str(users[1]), "two", memory)
     assert repo.reserve_sandbox("worker2", "boot", str(users[3]), "three", memory) is None
     registry.runtime_last_used[str(users[0])] = time.monotonic()
-    backend.hibernate.side_effect = lambda **_: repo.release_sandbox("worker", "boot", "one", token)
+
+    async def _evict_and_release(aid: str) -> None:
+        hm.remove_agent(aid)
+        repo.release_sandbox("worker", "boot", "one", token)
+
+    hm.aremove_agent.side_effect = _evict_and_release
     if busy == "pinned":
         control._pins[users[0]] = 1
     elif busy is not None:
@@ -322,7 +326,7 @@ async def test_memory_pressure_on_other_worker_reclaims_only_quiescent_runtime(s
 )
 async def test_unresolved_runs_are_never_reclaimed(shards, state):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     run = submit(repo, users[0])
     if state != "queued":
         run = repo.claim("worker", "boot")
@@ -335,7 +339,7 @@ async def test_unresolved_runs_are_never_reclaimed(shards, state):
             )
     try:
         assert await control.reap() == []
-        backend.hibernate.assert_not_called()
+        hm.aremove_agent.assert_not_awaited()
     finally:
         await service.close()
 
@@ -343,7 +347,7 @@ async def test_unresolved_runs_are_never_reclaimed(shards, state):
 @pytest.mark.asyncio
 async def test_reclamation_waits_for_background_work_and_new_access(shards):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     agent = str(users[0])
     try:
         registry._active_invocations[agent] = 1
@@ -354,7 +358,7 @@ async def test_reclamation_waits_for_background_work_and_new_access(shards):
         registry.end_history_backfill(agent)
         registry.runtime_last_used[agent] = time.monotonic()
         assert await control.reap() == []
-        backend.hibernate.assert_not_called()
+        hm.aremove_agent.assert_not_awaited()
     finally:
         await service.close()
 
@@ -362,12 +366,12 @@ async def test_reclamation_waits_for_background_work_and_new_access(shards):
 @pytest.mark.asyncio
 async def test_failed_sandbox_stop_retains_handle_and_does_not_report_reclaimed(shards):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
-    backend.hibernate.side_effect = RuntimeError("stop unconfirmed")
+    registry, service, control, hm = runtime(services, repo, users[0])
+    hm.aremove_agent.side_effect = RuntimeError("unload unconfirmed")
     try:
         with pytest.raises(RuntimeError, match="unconfirmed"):
             await control.reap()
-        assert registry._isolated_backends
+        assert registry._octop_harness_or_none(str(users[0])) is not None
         assert str(users[0]) in registry.runtime_last_used
     finally:
         await service.close()
@@ -376,12 +380,17 @@ async def test_failed_sandbox_stop_retains_handle_and_does_not_report_reclaimed(
 @pytest.mark.asyncio
 async def test_switching_experts_reclaims_same_users_idle_runtime_and_retries(shards):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     services.agent_repo.create(agent_id="next-expert", user_id=users[0], name="Next")
     memory = 256 * 1024**2
     token = repo.reserve_sandbox("worker", "boot", str(users[0]), "old", memory)
     repo.reserve_sandbox("worker2", "boot", str(users[1]), "other-worker", memory)
-    backend.hibernate.side_effect = lambda **_: repo.release_sandbox("worker", "boot", "old", token)
+
+    async def _evict_old(aid: str) -> None:
+        hm.remove_agent(aid)
+        repo.release_sandbox("worker", "boot", "old", token)
+
+    hm.aremove_agent.side_effect = _evict_old
 
     async def open_next():
         result = repo.reserve_sandbox("worker", "boot", "next-expert", "next", memory)
@@ -392,7 +401,7 @@ async def test_switching_experts_reclaims_same_users_idle_runtime_and_retries(sh
     try:
         async with control.activity(users[0], "next-expert"):
             assert await control.retry_sandbox(open_next, timeout=1)
-        backend.hibernate.assert_called_once_with(idle=True)
+        hm.aremove_agent.assert_awaited_once_with(str(users[0]))
         assert repo.sandbox_budget()["used_bytes"] == 2 * memory
         assert services.agent_repo.get(str(users[0])) is not None
     finally:
@@ -402,7 +411,7 @@ async def test_switching_experts_reclaims_same_users_idle_runtime_and_retries(sh
 @pytest.mark.asyncio
 async def test_agent_pin_preserves_current_expert_during_pressure(shards):
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     memory = 256 * 1024**2
     repo.reserve_sandbox("worker", "boot", str(users[0]), "old", memory)
     repo.reserve_sandbox("worker2", "boot", str(users[1]), "other-worker", memory)
@@ -410,7 +419,7 @@ async def test_agent_pin_preserves_current_expert_during_pressure(shards):
     try:
         async with control.activity(users[0], str(users[0])):
             assert await control.reap() == []
-        backend.hibernate.assert_not_called()
+        hm.aremove_agent.assert_not_awaited()
     finally:
         await service.close()
 
@@ -420,7 +429,7 @@ async def test_im_media_reopens_workspace_after_eviction_and_pins_inflight_io(sh
     from octop.infra.gateway.media.ingress import RuntimeMediaBackend
 
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
     first, second = Mock(), Mock()
     first.aupload_bytes = AsyncMock()
     second.adownload_bytes = AsyncMock(return_value=b"saved attachment")
@@ -437,7 +446,7 @@ async def test_im_media_reopens_workspace_after_eviction_and_pins_inflight_io(sh
         assert await media.read("file.txt") == b"saved attachment"
         assert registry.workspace_for_agent.call_count == 2
         first.adownload_bytes.assert_not_called()
-        backend.hibernate.assert_called_once()
+        hm.aremove_agent.assert_awaited_once_with(str(users[0]))
         assert media.get_local_path("file.txt") is None
         repo.drain(service.node, service.incarnation)
         with pytest.raises(ExecutionConflict, match="fenced"):
@@ -455,7 +464,7 @@ async def test_http_stream_and_background_work_hold_runtime_pin(shards):
     from octop.api.middleware.runtime_activity import RuntimeActivityMiddleware
 
     services, repo, users = shards
-    registry, service, control, backend = runtime(services, repo, users[0])
+    registry, service, control, hm = runtime(services, repo, users[0])
 
     async def background():
         assert await control.reap() == []
@@ -478,7 +487,7 @@ async def test_http_stream_and_background_work_hold_runtime_pin(shards):
     try:
         await RuntimeActivityMiddleware(app, server=server)(scope, AsyncMock(), AsyncMock())
         assert await control.reap() == [str(users[0])]
-        backend.hibernate.assert_called_once()
+        hm.aremove_agent.assert_awaited_once_with(str(users[0]))
     finally:
         await service.close()
 

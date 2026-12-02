@@ -8,7 +8,7 @@ from typing import Any
 
 import click
 
-from octop.cli.support.ctx import json_output_enabled, require_agent
+from octop.cli.support.ctx import json_output_enabled, require_agent, require_personal_cli_execution
 from octop.infra.utils.paths import PathLayout
 
 
@@ -237,6 +237,7 @@ def send_chat(
     plain: bool,
 ) -> None:
     """Send one message and stream the response (CLI channel)."""
+    require_personal_cli_execution()
     aid = require_agent(agent_id)
     _run_turn(
         aid,
@@ -275,6 +276,7 @@ def repl(
     plain: bool,
 ) -> None:
     """Interactive chat REPL (embedded server + CLI gateway channel)."""
+    require_personal_cli_execution()
     import asyncio
 
     from prompt_toolkit import PromptSession

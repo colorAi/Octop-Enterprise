@@ -1,3 +1,4 @@
+import { sessionChannel } from "../../../utils/sessionChannel";
 import {
   useCallback,
   useEffect,
@@ -63,12 +64,6 @@ interface HistoryMessage {
 
 function formatThreadTime(epochSec: number, timeZone: string): string {
   return formatServerDateTime(epochSec, timeZone);
-}
-
-function channelLabel(channel: string, t: (key: string) => string): string {
-  const key = `memory.conversationChannel.${channel}`;
-  const translated = t(key);
-  return translated === key ? channel : translated;
 }
 
 interface ConversationThreadCardProps {
@@ -384,7 +379,9 @@ export default function ConversationRecords({
         dataIndex: "channel_type",
         width: 110,
         render: (channel: string) => (
-          <Tag className={styles.channelTag}>{channelLabel(channel, t)}</Tag>
+          <Tag className={styles.channelTag}>
+            {sessionChannel(channel, t).label}
+          </Tag>
         ),
       },
       {
@@ -493,7 +490,7 @@ export default function ConversationRecords({
             thread={thread}
             selected={selectedThread?.thread_id === thread.thread_id}
             deleting={deletingId === thread.thread_id}
-            channelLabel={channelLabel(thread.channel_type, t)}
+            channelLabel={sessionChannel(thread.channel_type, t).label}
             timeZone={serverTimezone}
             onView={openThread}
             onDelete={confirmDelete}

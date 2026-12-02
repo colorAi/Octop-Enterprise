@@ -35,7 +35,6 @@ function fakeAgent(
   return {
     id: 1,
     description: null,
-    persona_mbti: null,
     default_model: null,
     system_prompt: null,
     template_name: null,
@@ -57,21 +56,6 @@ const crew = fakeAgent({
   agent_id: "crew",
   name: "调研团",
   kind: "team",
-});
-const remoteWriter = fakeAgent({
-  agent_id: "bridge:c1:writer",
-  name: "对端写手",
-  bridge: true,
-  bridge_connection_id: "c1",
-  bridge_connection_name: "云端",
-});
-const remoteCrew = fakeAgent({
-  agent_id: "bridge:c1:crew",
-  name: "对端调研团",
-  kind: "team",
-  bridge: true,
-  bridge_connection_id: "c1",
-  bridge_connection_name: "云端",
 });
 
 describe("AgentSelector groups", () => {
@@ -100,22 +84,6 @@ describe("AgentSelector groups", () => {
     expect(chips().getByText("专家")).toBeInTheDocument();
     expect(chips().getByText("团队")).toBeInTheDocument();
     expect(screen.queryByText("此页可管理专家和团队")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "更多" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-  });
-
-  it("keeps groups in one chip row, including remotes", () => {
-    state.agents = [writer, crew, remoteWriter, remoteCrew];
-    render(<AgentSelector showTeams />);
-    const chips = within(screen.getByTestId("agent-selector-chips"));
-    expect(chips.getByText("专家")).toBeInTheDocument();
-    expect(chips.getByText("团队")).toBeInTheDocument();
-    expect(chips.getByText("云端·专家")).toBeInTheDocument();
-    expect(chips.getByText("云端·团队")).toBeInTheDocument();
-    expect(chips.getByText("对端写手")).toBeInTheDocument();
-    expect(chips.getByText("对端调研团")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "更多" }),
     ).not.toBeInTheDocument();

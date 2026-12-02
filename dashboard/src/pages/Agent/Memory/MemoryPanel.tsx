@@ -7,7 +7,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Empty, Segmented, Tabs } from "antd";
 import type { LucideIcon } from "lucide-react";
 import {
-  Bell,
   Heart,
   Inbox,
   LayoutDashboard,
@@ -29,7 +28,6 @@ import EpisodesList from "./EpisodesList";
 import JournalList from "./JournalList";
 import CandidatesReview from "./CandidatesReview";
 import MemoryTree from "./MemoryTree";
-import ProactiveConfig from "./ProactiveConfig";
 import MemorySettings from "./MemorySettings";
 
 import memoryDashboardApi from "../../../api/modules/memoryDashboard";
@@ -43,7 +41,6 @@ type MemoryTab =
   | "candidates"
   | "journal"
   | "conversations"
-  | "proactive"
   | "settings";
 
 type LibraryView = "tree" | "atoms" | "raw";
@@ -99,12 +96,6 @@ const TABS: TabDef[] = [
     labelKey: "memory.conversationHistory",
     fallback: "对话记录",
     icon: MessageSquare,
-  },
-  {
-    key: "proactive",
-    labelKey: "memory.tabs.proactive",
-    fallback: "主动关心",
-    icon: Bell,
   },
   {
     key: "settings",
@@ -259,14 +250,6 @@ export default function MemoryPanel({
           break;
         case "conversations":
           children = <ConversationRecords agentId={agentId} />;
-          break;
-        case "proactive":
-          children = (
-            <ProactiveConfig
-              agentId={agentId}
-              onSwitchToEpisodes={() => setActiveTab("episodes")}
-            />
-          );
           break;
         case "settings":
           children = <MemorySettings agentId={agentId} />;

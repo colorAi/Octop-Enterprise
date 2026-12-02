@@ -6,9 +6,9 @@
 
 当前版本需要 PostgreSQL 和 **Web/Worker 分角色部署**，入口是 `docker/enterprise/compose.roles.yml`。基础模式和 `docker/enterprise/compose.yml` 企业单体模式均不支持群专家；单体模式的普通同事消息和群聊仍可使用。
 
-服务端使用同一发行源码构建，主库 schema 为 36、通信库 schema 为 21。固定拓扑中的所有 Worker 必须运行并声明群专家协议 2。服务是否已就绪由运行状态和持续心跳判断，完成数据库迁移后仍需要检查。
+服务端使用同一发行源码构建，主库 schema 为 37、通信库 schema 为 21。固定拓扑中的所有 Worker 必须运行并声明群专家协议 2。服务是否已就绪由运行状态和持续心跳判断，完成数据库迁移后仍需要检查。
 
-全新部署先按[企业部署指南](../../docker/enterprise/README.md)准备配置、密钥和镜像，再按[分角色初始化与启动](../../docker/enterprise/ROLES.md#初始化与启动)使用同一资源档位执行完整命令。已有单体实例切换前备份两库、文件、配置和工作区，停止旧应用及其工作区容器；保留数据和密钥，不再运行 `prepare.py` 或 `octop init`。已有分角色 Worker 则先按[故障核对流程](../../docker/enterprise/ROLES.md#任务补读与故障核对)确认旧执行者停止，再创建新的启动代次。
+全新部署先按[企业部署指南](../../docker/enterprise/README.md)准备配置、密钥和镜像，再按[分角色初始化与启动](../../docker/enterprise/ROLES.md#初始化与启动)使用同一资源档位执行完整命令。已有单体实例切换前备份两库、文件、配置和对象目录，停止旧应用；保留数据和密钥，不再运行 `prepare.py` 或 `octop init`。已有分角色 Worker 则先按[故障核对流程](../../docker/enterprise/ROLES.md#任务补读与故障核对)确认旧执行者停止，再创建新的启动代次。
 
 ## 启用与邀请
 

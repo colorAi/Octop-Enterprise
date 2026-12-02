@@ -1,19 +1,24 @@
 # Separate deployment entry: do not combine with compose.yml.
-name: octop-enterprise
+name: octop-enterprise-${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
 services:
   postgres:
+    entrypoint: ["/bin/sh", "/octop-postgres-entrypoint.sh"]
     image: postgres:17.11-bookworm
     restart: unless-stopped
     environment:
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
+      PGDATA: /var/lib/postgresql/data/pgdata
       POSTGRES_USER: octop_bootstrap
       POSTGRES_PASSWORD: ${OCTOP_PG_BOOTSTRAP_PASSWORD:?Run prepare.py}
       OCTOP_APP_PASSWORD: ${OCTOP_APP_PASSWORD:?Run prepare.py}
       IM_APP_PASSWORD: ${IM_APP_PASSWORD:?Run prepare.py}
     volumes:
     - ${OCTOP_DATA_ROOT:?Set absolute data directory}/postgres:/var/lib/postgresql/data
+    - ./postgres-entrypoint.sh:/octop-postgres-entrypoint.sh:ro
     - ./init-databases.sh:/docker-entrypoint-initdb.d/10-databases.sh:ro
     networks:
     - internal
+    - web_data
     healthcheck:
       test:
       - CMD-SHELL
@@ -42,7 +47,10 @@ services:
     image: ${OCTOP_IM_IMAGE:-octop-im:source}
     build:
       context: ../../services/communication
+      args:
+        GOPROXY: ${GOPROXY:-}
     environment:
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_IM_DATABASE_URL: postgresql://im_app:${IM_APP_PASSWORD}@postgres:5432/octop_im?sslmode=disable
       OCTOP_IM_MEDIA_ROOT: /data/media
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
@@ -55,6 +63,7 @@ services:
     - ${OCTOP_DATA_ROOT}/media:/data/media
     networks:
     - internal
+    - web_data
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,19 +88,17 @@ services:
         APP_IMAGE: ${OCTOP_BASE_IMAGE:-octop:source}
     init: true
     user: 1000:1000
-    group_add:
-    - ${OCTOP_DOCKER_GID:?Set Docker socket group id}
     environment:
       HOME: /data
       OCTOP_HOME: /data/.octop
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_DATABASE_URL: postgresql://octop_app:${OCTOP_APP_PASSWORD}@postgres:5432/octop?sslmode=disable
       OCTOP_DEVICE_CHANNEL_ENABLED: 'true'
       OCTOP_COMPANY_RUNTIME_ENABLED: 'true'
       OCTOP_IM_URL: http://communication:8090
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
-      OCTOP_AGENT_ISOLATION: docker
-      OCTOP_SANDBOX_IMAGE: ${OCTOP_APP_IMAGE:-octop-enterprise:source}
-      OCTOP_SANDBOX_HOST_DATA_DIR: ${OCTOP_DATA_ROOT}/app
+      OCTOP_SANDBOX_MCP_URL: ${OCTOP_SANDBOX_MCP_URL:-}
+      OCTOP_SANDBOX_MCP_TOKEN: ${OCTOP_SANDBOX_MCP_TOKEN:-}
       OCTOP_MEDIA_HTTP_ORIGINS: ${OCTOP_MEDIA_HTTP_ORIGINS:-}
       OCTOP_DEFAULT_TIMEZONE: ${OCTOP_DEFAULT_TIMEZONE:-Asia/Shanghai}
       OCTOP_NODE_ID: runtime-worker
@@ -101,15 +108,15 @@ services:
       OCTOP_RUNTIME_IDLE_SECONDS: ${OCTOP_RUNTIME_IDLE_SECONDS:-300}
       OCTOP_DATABASE_POOL_MIN: '1'
       OCTOP_DATABASE_POOL_MAX: ${OCTOP_WORKER_POOL_MAX:-4}
-      OCTOP_SANDBOX_MEMORY: ${OCTOP_SANDBOX_MEMORY:-256m}
       OCTOP_MAX_UPLOAD_MB: ${OCTOP_MAX_UPLOAD_MB:-32}
+      OCTOP_ENABLE_PUBLIC_SKILLHUB: ${OCTOP_ENABLE_PUBLIC_SKILLHUB:-}
+      FORWARDED_ALLOW_IPS: 127.0.0.1,::1,${OCTOP_PROXY_NET_PREFIX:-172.30.240}.3,${OCTOP_PROXY_NET_PREFIX:-172.30.240}.4,${OCTOP_PROXY_NET_PREFIX:-172.30.240}.5
     secrets:
     - im_identity
     volumes:
     - ${OCTOP_DATA_ROOT}/app:/data/.octop
-    - ${OCTOP_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     networks:
-    - default
+    - proxy
     - internal
     depends_on:
       postgres:
@@ -165,31 +172,27 @@ services:
     environment:
       HOME: /data
       OCTOP_HOME: /data/.octop
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_DATABASE_URL: postgresql://octop_app:${OCTOP_APP_PASSWORD}@postgres:5432/octop?sslmode=disable
       OCTOP_DEVICE_CHANNEL_ENABLED: 'true'
       OCTOP_COMPANY_RUNTIME_ENABLED: 'true'
       OCTOP_IM_URL: http://communication:8090
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
-      OCTOP_AGENT_ISOLATION: docker
-      OCTOP_SANDBOX_IMAGE: ${OCTOP_APP_IMAGE:-octop-enterprise:source}
-      OCTOP_SANDBOX_HOST_DATA_DIR: ${OCTOP_DATA_ROOT}/app
       OCTOP_MEDIA_HTTP_ORIGINS: ${OCTOP_MEDIA_HTTP_ORIGINS:-}
       OCTOP_DEFAULT_TIMEZONE: ${OCTOP_DEFAULT_TIMEZONE:-Asia/Shanghai}
       OCTOP_NODE_ID: runtime-worker
       OCTOP_RESOURCE_PROFILE: ${OCTOP_RESOURCE_PROFILE:-4g}
       OCTOP_WORKER_URLS: ${OCTOP_WORKER_URLS:-}
       OCTOP_MODEL_CONCURRENCY: ${OCTOP_MODEL_CONCURRENCY:-0}
-      OCTOP_SANDBOX_TOTAL_MEMORY: ${OCTOP_SANDBOX_TOTAL_MEMORY:-512m}
       OCTOP_DATABASE_POOL_MIN: '1'
       OCTOP_DATABASE_POOL_MAX: '1'
-      OCTOP_SANDBOX_MEMORY: ${OCTOP_SANDBOX_MEMORY:-256m}
       OCTOP_MAX_UPLOAD_MB: ${OCTOP_MAX_UPLOAD_MB:-32}
     secrets:
     - im_identity
     volumes:
     - ${OCTOP_DATA_ROOT}/app:/data/.octop
     networks:
-    - default
+    - proxy
     - internal
     depends_on:
       postgres:
@@ -218,6 +221,7 @@ services:
     environment:
       HOME: /data
       OCTOP_HOME: /data/.octop
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_DATABASE_URL: postgresql://octop_app:${OCTOP_APP_PASSWORD}@postgres:5432/octop?sslmode=disable
       OCTOP_RESOURCE_PROFILE: ${OCTOP_RESOURCE_PROFILE:-4g}
       OCTOP_DATABASE_POOL_MIN: '1'
@@ -226,13 +230,16 @@ services:
       OCTOP_IM_URL: http://communication:8090
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
       OCTOP_DATABASE_POOL_MAX: ${OCTOP_WEB_POOL_MAX:-2}
+      OCTOP_ENABLE_PUBLIC_SKILLHUB: ${OCTOP_ENABLE_PUBLIC_SKILLHUB:-}
+      FORWARDED_ALLOW_IPS: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.2,${OCTOP_FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
     secrets:
     - im_identity
     volumes:
     - ${OCTOP_DATA_ROOT}/app:/data/.octop:ro
     networks:
-    - default
-    - internal
+      proxy:
+        ipv4_address: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.3
+      web_data: {}
     depends_on:
       initialize:
         condition: service_completed_successfully
@@ -286,6 +293,7 @@ services:
     environment:
       HOME: /data
       OCTOP_HOME: /data/.octop
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_DATABASE_URL: postgresql://octop_app:${OCTOP_APP_PASSWORD}@postgres:5432/octop?sslmode=disable
       OCTOP_RESOURCE_PROFILE: ${OCTOP_RESOURCE_PROFILE:-4g}
       OCTOP_DATABASE_POOL_MIN: '1'
@@ -294,18 +302,27 @@ services:
       OCTOP_IM_URL: http://communication:8090
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
       OCTOP_DATABASE_POOL_MAX: ${OCTOP_WEB_POOL_MAX:-2}
+      OCTOP_ENABLE_PUBLIC_SKILLHUB: ${OCTOP_ENABLE_PUBLIC_SKILLHUB:-}
+      FORWARDED_ALLOW_IPS: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.2,${OCTOP_FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
     secrets:
     - im_identity
     volumes:
     - ${OCTOP_DATA_ROOT}/app:/data/.octop:ro
     networks:
-    - default
-    - internal
+      proxy:
+        ipv4_address: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.4
+      web_data: {}
     depends_on:
       initialize:
         condition: service_completed_successfully
       worker:
         condition: service_healthy
+      worker2:
+        condition: service_healthy
+        required: false
+      worker3:
+        condition: service_healthy
+        required: false
     healthcheck:
       test:
       - CMD
@@ -355,17 +372,28 @@ services:
     extends:
       service: web1
     profiles: [three-workers]
+    networks:
+      proxy:
+        ipv4_address: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.5
+      web_data: {}
   edge:
+    entrypoint: ["/bin/sh", "/octop-ingress-entrypoint.sh", "/docker-entrypoint.sh"]
+    command: ["nginx", "-g", "daemon off;"]
     image: ${OCTOP_PROXY_IMAGE:-nginx:alpine}
     restart: unless-stopped
     ports:
     - ${OCTOP_BIND_ADDRESS:-127.0.0.1}:${OCTOP_PORT:-8088}:8080
     volumes:
+    - ./ingress-entrypoint.sh:/octop-ingress-entrypoint.sh:ro
     - ./roles-nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
     environment:
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
-      NGINX_ENVSUBST_FILTER: ^OCTOP_WEB3_UPSTREAM$$
+      NGINX_ENVSUBST_FILTER: ^OCTOP_(WEB3_UPSTREAM|MAX_BODY_SIZE|INGRESS_PROXY_IP)$$
+      OCTOP_PUBLISHED_ADDRESS: ${OCTOP_BIND_ADDRESS:-127.0.0.1}
+      OCTOP_PROXY_GATEWAY: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.1
+      OCTOP_INGRESS_PROXY_IP: ${OCTOP_INGRESS_PROXY_IP:-}
       OCTOP_WEB3_UPSTREAM: ${OCTOP_WEB3_UPSTREAM:-}
+      OCTOP_MAX_BODY_SIZE: ${OCTOP_MAX_BODY_SIZE:-50m}
     depends_on:
       web1:
         condition: service_healthy
@@ -378,9 +406,18 @@ services:
     pids_limit: 64
     logging: *id001
     networks:
-    - default
-    - internal
+      proxy:
+        ipv4_address: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.2
 networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.0/24
+          gateway: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.1
+          ip_range: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.128/25
+  # Web and worker share only the proxy network, so a forwarded request uses the fixed Web IP.
+  web_data:
+    internal: true
   internal:
     internal: true
 secrets:

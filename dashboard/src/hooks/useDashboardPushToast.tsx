@@ -1,3 +1,4 @@
+import { isCompanyDesktop } from "../api/desktopRuntime";
 import { App } from "antd";
 import { Bell } from "lucide-react";
 import { useEffect, useRef } from "react";
@@ -171,7 +172,10 @@ export function useDashboardPushToast(): void {
           closable: true,
           onClick: () => {
             notificationRef.current.destroy(noticeKey);
-            navigateRef.current(`/chat/${parsed.agent_id}/${parsed.thread_id}`);
+            if (isCompanyDesktop())
+              navigateRef.current(
+                `/chat/${parsed.agent_id}/${parsed.thread_id}`,
+              );
           },
         });
       };

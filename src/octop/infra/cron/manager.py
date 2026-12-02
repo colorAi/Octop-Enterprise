@@ -131,6 +131,18 @@ class CronManager:
             self._scheduler.shutdown(wait=False)
             logger.info("CronManager shut down")
 
+    def _desktop_job(self, task_type: str) -> bool:
+        return self._repos.db.dialect == "postgresql" and task_type == "agent"
+
+    @staticmethod
+    def _check_desktop_target(
+        agent_id: str, user_id: int, session_key: str, mcp_servers: object
+    ) -> None:
+        if mcp_servers or session_key != ThreadRegistry.dashboard_key(
+            agent_id=agent_id, user_id=user_id
+        ):
+            raise OctopError.localized(ErrorCode.CRON_DESKTOP_PROJECT_REQUIRED)
+
     async def create(self, spec: CronCreateSpec | None = None, **kwargs: Any) -> CronJobRow:
         if spec is None:
             spec = CronCreateSpec(**kwargs)
@@ -139,11 +151,11 @@ class CronManager:
             agent_id=spec.agent_id,
             user_id=spec.user_id,
         )
-        await self._ensure_session(
-            session_key,
-            agent_id=spec.agent_id,
-            user_id=spec.user_id,
-        )
+        task_type = normalize_cron_task_type(spec.task_type)
+        if self._desktop_job(task_type):
+            self._check_desktop_target(spec.agent_id, spec.user_id, session_key, spec.mcp_servers)
+        else:
+            await self._ensure_session(session_key, agent_id=spec.agent_id, user_id=spec.user_id)
         async with self._lock:
             self._repos.cron_repo.create(
                 cron_id=spec.cron_id,
@@ -154,9 +166,9 @@ class CronManager:
                 prompt=spec.prompt,
                 session_key=session_key,
                 fresh_thread=spec.fresh_thread,
-                model=(spec.model or "").strip() or None,
-                task_type=normalize_cron_task_type(spec.task_type),
-                mcp_servers=list(spec.mcp_servers or []),
+                model=((spec.model or "").strip() or None) if task_type == "agent" else None,
+                task_type=task_type,
+                mcp_servers=list(spec.mcp_servers or []) if task_type == "agent" else [],
                 enabled=spec.enabled,
             )
             row = self._repos.cron_repo.get(spec.cron_id)
@@ -199,6 +211,7 @@ class CronManager:
         name: str | None = None,
         prompt: str | None = None,
         session_key: str | None = None,
+        reset_session: bool = False,
         fresh_thread: bool | None = None,
         enabled: int | None = None,
         task_type: str | None = None,
@@ -212,7 +225,35 @@ class CronManager:
                 raise OctopError(ErrorCode.NOT_FOUND, f"cron job {cron_id!r} not found")
             if trigger is not None or enabled_bool is True:
                 self._mail_source(trigger or existing.trigger, existing.user_id)
-            if session_key is not None and session_key != existing.session_key:
+            target_type = normalize_cron_task_type(task_type or existing.task_type)
+            if target_type == "text":
+                model, mcp_servers = None, []
+            if reset_session:
+                session_key = ThreadRegistry.dashboard_key(
+                    agent_id=existing.agent_id, user_id=existing.user_id
+                )
+            if self._desktop_job(target_type):
+                # A text reminder can be converted into a personal project task.
+                session_key = session_key or ThreadRegistry.dashboard_key(
+                    agent_id=existing.agent_id, user_id=existing.user_id
+                )
+                if task_type == "agent" and existing.task_type != "agent" and mcp_servers is UNSET:
+                    mcp_servers = []
+                selected_tools = existing.mcp_servers if mcp_servers is UNSET else mcp_servers
+                self._check_desktop_target(
+                    existing.agent_id, existing.user_id, session_key, selected_tools
+                )
+            elif (reset_session and target_type == "text") or (
+                existing.task_type == "agent"
+                and task_type == "text"
+                and self._repos.db.dialect == "postgresql"
+            ):
+                await self._ensure_session(
+                    session_key or existing.session_key,
+                    agent_id=existing.agent_id,
+                    user_id=existing.user_id,
+                )
+            elif session_key is not None and session_key != existing.session_key:
                 target = self._gateway.thread_registry.get_session(session_key)
                 if target is None:
                     raise OctopError(ErrorCode.NOT_FOUND, "cron target session not found")
@@ -364,6 +405,9 @@ class CronManager:
         # Recheck visibility after sharing, credentials, or the job has changed.
         source = self._mail_source(row.trigger, row.user_id)
         if source is None:
+            return
+        if self._desktop_job(row.task_type):
+            await self._make_job(row).run(scheduled_at="mail:" + message_id)
             return
         locale = resolve_user_locale(user_repo=self._repos.user_repo, user_id=row.user_id)
         prompt = (

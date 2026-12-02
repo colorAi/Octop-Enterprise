@@ -11,7 +11,7 @@ from octop_harness.backends.workspace import BackendWorkspace
 from octop.api.app import _install_exception_handlers
 from octop.api.deps import current_user, get_server
 from octop.api.routers import agents, expert_assignments
-from octop.config import OctopConfig
+from octop.config import DatabaseConfig, OctopConfig
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import build_shared_services
@@ -53,7 +53,7 @@ def assignment_api(tmp_path):
     )
     created_workspaces = {}
 
-    async def create(spec, *, workspace_initializer=None):
+    async def create(spec, *, workspace_initializer=None, actor=None):
         trusted = access.assert_create(spec.user_id, spec.agent_id)
         assert trusted, "Only internal assignment creation should reach this fake registry"
         services.agent_repo.create(
@@ -106,8 +106,12 @@ def assignment_api(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_assignments_keep_owned_legacy_history_visible_without_execution(assignment_api):
+@pytest.mark.parametrize("driver", ["sqlite", "postgresql"])
+async def test_assignments_keep_owned_legacy_history_visible_without_execution(
+    assignment_api, driver
+):
     env = assignment_api
+    env.server.config = OctopConfig(database=DatabaseConfig(driver=driver))
     env.access.configure_source(env.admin.id, env.admin.id, 0)
     env.access.save(env.admin.id, env.employee.id, ["source"], "assigned_only", 0, 1)
     env.server.services.thread_repo.insert(
@@ -133,8 +137,11 @@ async def test_assignments_keep_owned_legacy_history_visible_without_execution(a
     assert payloads["old"]["history_only"] is True
     assert payloads["old"]["continuation_agent_id"] == "source"
     assert payloads["old"]["requires_private_instance"] is False
+    if driver == "postgresql":
+        assert payloads["old"]["state"] == payloads["source"]["state"] == "ready"
     assert detail.status_code == 200
     assert detail.json()["history_only"] is True
+    assert detail.json()["state"] == payloads["old"]["state"]
     from octop.infra.errors import OctopError
 
     with pytest.raises(OctopError, match="resource_not_assigned"):

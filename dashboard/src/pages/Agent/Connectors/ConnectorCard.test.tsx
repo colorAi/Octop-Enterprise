@@ -42,20 +42,20 @@ describe("<ConnectorCard />", () => {
     expect(title.className).toContain("typography-ellipsis");
   });
 
-  it("renders the OpenAlex catalog logo instead of the generic MCP fallback", () => {
+  it("renders the WeKnora catalog logo instead of the generic MCP fallback", () => {
     const { container } = render(
       <ConnectorCard
         entry={makeEntry({
-          kind: "openalex",
-          name: "OpenAlex",
-          icon: "openalex",
+          kind: "weknora",
+          name: "WeKnora",
+          icon: "weknora",
         })}
         onConfigure={() => undefined}
       />,
     );
 
-    expect(container.querySelector("img")?.getAttribute("src")).toContain(
-      "openalex.svg",
+    expect(container.querySelector("img")?.getAttribute("src")).toMatch(
+      /weknora\.svg|^data:image\/svg\+xml/,
     );
   });
 });

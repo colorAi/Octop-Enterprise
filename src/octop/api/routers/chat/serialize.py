@@ -938,7 +938,7 @@ def _serialize_history_message(
     if role == "tool":
         content = _msg_attr(msg, "content", "")
         output = _message_content(msg) if isinstance(content, list) else str(content or "")
-        if not output.strip():
+        if not output.strip() and not _msg_attr(msg, "tool_call_id"):
             return None
         result_block = {
             "type": "tool_result",

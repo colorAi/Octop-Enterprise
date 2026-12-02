@@ -364,6 +364,7 @@ async def create_agent_from_skillhub_skillset(
     )
     row = await registry.create(
         spec,
+        actor=user.username,
         defer_bootstrap=True,
         workspace_initializer=apply_patch if need_apply else None,
     )

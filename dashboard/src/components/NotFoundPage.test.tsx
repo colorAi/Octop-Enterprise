@@ -10,7 +10,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 describe("NotFoundPage", () => {
-  it("shows a gentle missing-page message and a path back to chat", () => {
+  it("shows a gentle missing-page message and a path back home", () => {
     render(
       <MemoryRouter>
         <NotFoundPage />
@@ -20,7 +20,7 @@ describe("NotFoundPage", () => {
     expect(screen.getByText("common.notFound")).toBeInTheDocument();
     expect(screen.getByText("common.notFoundHint")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "common.backToChat" }),
+      screen.getByRole("button", { name: "errors.backHome" }),
     ).toBeInTheDocument();
   });
 });

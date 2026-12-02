@@ -3,6 +3,8 @@ import { I18nextProvider } from "react-i18next";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import type { OctopAgent } from "../context/AgentContext";
+import { request } from "../api/request";
+import { fetchConfigMdFiles } from "../pages/Experts/components/expertFileGroups";
 
 vi.mock("../api/request", () => ({
   request: vi.fn(async (path: string) => {
@@ -27,33 +29,6 @@ vi.mock("../api/request", () => ({
     }
     return { name: "Demo agent", description: "Description" };
   }),
-}));
-
-vi.mock("../api/modules/teams", () => ({
-  teamsApi: {
-    get: vi.fn(async () => ({
-      team_id: "team-1",
-      agent_id: "team-1",
-      name: "Research crew",
-      description: "Team description",
-      kind: "team",
-      member_ids: ["writer-1", "analyst-1"],
-      members: [
-        {
-          agent_id: "writer-1",
-          name: "Writer",
-          color: "#f43f5e",
-          state: "running",
-        },
-        {
-          agent_id: "analyst-1",
-          name: "Analyst",
-          color: "#0d9488",
-          state: "stopped",
-        },
-      ],
-    })),
-  },
 }));
 
 vi.mock("../api/modules/subagents", () => ({
@@ -202,7 +177,8 @@ describe("AgentProfileDrawer sections", () => {
     expect(subHeader?.nextElementSibling).toBe(subDesc);
   });
 
-  it("shows team members instead of host persona and skills", async () => {
+  it("shows saved team membership without contacting a retired host", async () => {
+    vi.clearAllMocks();
     const team = {
       agent_id: "team-1",
       name: "Research crew",
@@ -218,13 +194,14 @@ describe("AgentProfileDrawer sections", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Writer")).toBeInTheDocument();
-      expect(screen.getByText("Analyst")).toBeInTheDocument();
-      expect(screen.getByText("SOUL.md")).toBeInTheDocument();
+      expect(screen.getByText("writer-1")).toBeInTheDocument();
+      expect(screen.getByText("analyst-1")).toBeInTheDocument();
     });
 
     expect(screen.getByText("chat.agentProfile.titleTeam")).toBeInTheDocument();
-    expect(screen.getByText("chat.teamProfile.hostNote")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+    expect(fetchConfigMdFiles).not.toHaveBeenCalled();
+    expect(screen.queryByText("experts.configFiles")).not.toBeInTheDocument();
     expect(screen.queryByText("experts.table.persona")).not.toBeInTheDocument();
     expect(screen.queryByText("Demo skill")).not.toBeInTheDocument();
     expect(screen.queryByText("Demo subagent")).not.toBeInTheDocument();

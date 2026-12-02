@@ -18,12 +18,14 @@ except ImportError:  # pragma: no cover - optional PostgreSQL driver
     pg_errors = None  # type: ignore[assignment]
 
 from octop.infra.db.repos._base import UNSET
-from octop.infra.db.repos.audit import ACTOR_ADMIN
-from octop.infra.db.repos.users import UserRepo
+from octop.infra.db.repos.audit import ACTOR_SYSTEM
+from octop.infra.db.repos.users import UserRepo, UserRow
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.knowledge.access import KnowledgeAccess
 from octop.infra.users.email import normalize_email, parse_optional_email
 from octop.infra.users.identity import Role, User
+from octop.infra.users.model_access import ModelAccess
 from octop.infra.users.password import hash_password, validate_password_policy, verify_password
 from octop.infra.users.permissions import validate_permission_keys
 from octop.infra.users.preferences import (
@@ -79,6 +81,91 @@ def _is_unique_violation(exc: BaseException) -> bool:
     return pg_errors is not None and isinstance(exc, pg_errors.UniqueViolation)
 
 
+def _write_email(
+    services: SharedServices, row: UserRow, email: str | None, *, actor: str | None
+) -> None:
+    normalized = parse_optional_email(email)
+    if normalized is not None:
+        owner = services.user_repo.get_by_email(normalized)
+        if owner is not None and owner.id != row.id:
+            raise OctopError(
+                ErrorCode.EMAIL_TAKEN,
+                f"email {normalized!r} already exists",
+            )
+    try:
+        services.user_repo.set_email(row.id, normalized)
+    except Exception as exc:
+        if _is_unique_violation(exc) and normalized is not None:
+            raise OctopError(
+                ErrorCode.EMAIL_TAKEN,
+                f"email {normalized!r} already exists",
+            ) from exc
+        raise
+    services.audit_repo.write(
+        actor=actor or ACTOR_SYSTEM,
+        action="user.set_email",
+        target=row.username,
+    )
+
+
+def _write_resource_policy(
+    services: SharedServices,
+    row: UserRow,
+    *,
+    actor: str | None,
+    workspace_root_dir: Any = UNSET,
+    token_quota: Any = UNSET,
+    max_agents: Any = UNSET,
+) -> None:
+    from octop.infra.users.resource_policy import (
+        POLICY_MAX_AGENTS,
+        POLICY_TOKEN_QUOTA,
+        POLICY_WORKSPACE_ROOT_DIR,
+        normalize_max_agents,
+        normalize_token_quota,
+        normalize_workspace_root_dir,
+    )
+
+    updates: dict[str, str | None] = {}
+    root_arg: Any = UNSET
+    quota_arg: Any = UNSET
+    max_agents_arg: Any = UNSET
+    if workspace_root_dir is not UNSET:
+        root_arg = normalize_workspace_root_dir(workspace_root_dir)
+        updates[POLICY_WORKSPACE_ROOT_DIR] = root_arg
+    if token_quota is not UNSET:
+        quota_arg = normalize_token_quota(token_quota)
+        updates[POLICY_TOKEN_QUOTA] = None if quota_arg is None else str(quota_arg)
+    if max_agents is not UNSET:
+        max_agents_arg = normalize_max_agents(max_agents)
+        updates[POLICY_MAX_AGENTS] = None if max_agents_arg is None else str(max_agents_arg)
+    if not updates:
+        return
+    services.user_policy_repo.merge(row.id, updates)
+    audit_actor = actor or ACTOR_SYSTEM
+    if workspace_root_dir is not UNSET:
+        services.audit_repo.write(
+            actor=audit_actor,
+            action="user.set_workspace_root_dir",
+            target=row.username,
+            payload=root_arg or "",
+        )
+    if token_quota is not UNSET:
+        services.audit_repo.write(
+            actor=audit_actor,
+            action="user.set_token_quota",
+            target=row.username,
+            payload=str(quota_arg) if quota_arg is not None else "",
+        )
+    if max_agents is not UNSET:
+        services.audit_repo.write(
+            actor=audit_actor,
+            action="user.set_max_agents",
+            target=row.username,
+            payload=str(max_agents_arg) if max_agents_arg is not None else "",
+        )
+
+
 class UserManager:
     """Owns the in-memory dict of ``User`` objects.
 
@@ -130,6 +217,7 @@ class UserManager:
         permissions: builtins.list[str] | None = None,
         email: str | None = None,
         role_name: str | None = None,
+        actor: str | None = None,
     ) -> User:
         if not username:
             raise OctopError(ErrorCode.USERNAME_TAKEN, "username must not be empty")
@@ -182,7 +270,9 @@ class UserManager:
                 permissions=keys,
             )
             self._users[username] = user
-            self._services.audit_repo.write(actor=username, action="user.create", target=username)
+            self._services.audit_repo.write(
+                actor=actor or username, action="user.create", target=username
+            )
             return user
 
     def register_cached_user(self, user: User) -> None:
@@ -527,7 +617,7 @@ class UserManager:
             actor=username, action="user.password_changed", target=username
         )
 
-    async def reset_password(self, username: str, new: str) -> None:
+    async def reset_password(self, username: str, new: str, *, actor: str | None = None) -> None:
         """Admin-driven reset (no old-password check)."""
         row = self._services.user_repo.get_by_username(username)
         if row is None:
@@ -536,10 +626,95 @@ class UserManager:
         self._services.user_repo.set_password_hash(row.id, hash_password(new))
         self._services.user_repo.clear_login_lockout(row.id)
         self._services.audit_repo.write(
-            actor=ACTOR_ADMIN, action="user.password_reset", target=username
+            actor=actor or ACTOR_SYSTEM, action="user.password_reset", target=username
         )
 
-    async def set_permissions(self, username: str, permissions: builtins.list[str]) -> None:
+    async def edit_profile(
+        self,
+        user_id: int,
+        fields: dict[str, Any],
+        *,
+        policies: dict[str, Any],
+        knowledge_ids: builtins.list[str] | None,
+        model_access: tuple[builtins.list[str], str] | None,
+        actor: str,
+    ) -> UserRow:
+        """Commit a whole administrator edit before exposing it to the identity cache."""
+        async with self._lock:
+            row = await asyncio.to_thread(
+                self._commit_profile_edit,
+                user_id,
+                fields,
+                policies,
+                knowledge_ids,
+                model_access,
+                actor,
+            )
+            if row.disabled:
+                self._users.pop(row.username, None)
+            else:
+                self._cached_or_row_user(row)
+            return row
+
+    def _commit_profile_edit(
+        self,
+        user_id: int,
+        fields: dict[str, Any],
+        policies: dict[str, Any],
+        knowledge_ids: builtins.list[str] | None,
+        model_access: tuple[builtins.list[str], str] | None,
+        actor: str,
+    ) -> UserRow:
+        with self._services.transaction() as services:
+            repo = services.user_repo
+            row = repo.get(user_id, for_update=True)
+            if row is None:
+                raise OctopError(ErrorCode.NOT_FOUND, "user not found")
+            if "email" in fields:
+                _write_email(services, row, fields["email"], actor=actor)
+            if (role := fields.get("role")) is not None:
+                repo.set_role(user_id, role)
+                services.audit_repo.write(
+                    actor=actor, action="user.set_role", target=row.username, payload=role
+                )
+            if (name := fields.get("display_name")) is not None:
+                repo.set_display_name(user_id, name)
+            if (disabled := fields.get("disabled")) is not None:
+                repo.set_disabled(user_id, disabled)
+                services.audit_repo.write(
+                    actor=actor,
+                    action="user.disable" if disabled else "user.enable",
+                    target=row.username,
+                )
+            if (permissions := fields.get("permissions")) is not None:
+                repo.set_permissions(user_id, permissions)
+                services.audit_repo.write(
+                    actor=actor,
+                    action="user.set_permissions",
+                    target=row.username,
+                    payload=",".join(permissions),
+                )
+            if "role_name" in fields:
+                repo.set_role_name(user_id, fields["role_name"])
+            if "avatar_icon" in fields:
+                repo.set_avatar_icon(user_id, fields["avatar_icon"])
+            if policies:
+                _write_resource_policy(services, row, actor=actor, **policies)
+            if knowledge_ids is not None:
+                KnowledgeAccess(services).set(user_id, knowledge_ids, actor=actor)
+            if model_access is not None:
+                ModelAccess(services).set(user_id, *model_access, actor=actor)
+            updated = repo.get(user_id)
+            assert updated is not None
+            return updated
+
+    async def set_permissions(
+        self,
+        username: str,
+        permissions: builtins.list[str],
+        *,
+        actor: str | None = None,
+    ) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
@@ -553,7 +728,7 @@ class UserManager:
             if current is not None:
                 current.permissions = list(keys)
         self._services.audit_repo.write(
-            actor=ACTOR_ADMIN,
+            actor=actor or ACTOR_SYSTEM,
             action="user.set_permissions",
             target=username,
             payload=",".join(keys),
@@ -566,67 +741,36 @@ class UserManager:
         workspace_root_dir: Any = UNSET,
         token_quota: Any = UNSET,
         max_agents: Any = UNSET,
+        actor: str | None = None,
     ) -> None:
-        from octop.infra.users.resource_policy import (
-            POLICY_MAX_AGENTS,
-            POLICY_TOKEN_QUOTA,
-            POLICY_WORKSPACE_ROOT_DIR,
-            normalize_max_agents,
-            normalize_token_quota,
-            normalize_workspace_root_dir,
-        )
-
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-        updates: dict[str, str | None] = {}
-        root_arg: Any = UNSET
-        quota_arg: Any = UNSET
-        max_agents_arg: Any = UNSET
-        if workspace_root_dir is not UNSET:
-            root_arg = normalize_workspace_root_dir(workspace_root_dir)
-            updates[POLICY_WORKSPACE_ROOT_DIR] = root_arg
-        if token_quota is not UNSET:
-            quota_arg = normalize_token_quota(token_quota)
-            updates[POLICY_TOKEN_QUOTA] = None if quota_arg is None else str(quota_arg)
-        if max_agents is not UNSET:
-            max_agents_arg = normalize_max_agents(max_agents)
-            updates[POLICY_MAX_AGENTS] = None if max_agents_arg is None else str(max_agents_arg)
-        if not updates:
-            return
-        self._services.user_policy_repo.merge(row.id, updates)
-        if workspace_root_dir is not UNSET:
-            self._services.audit_repo.write(
-                actor=ACTOR_ADMIN,
-                action="user.set_workspace_root_dir",
-                target=username,
-                payload=root_arg or "",
-            )
-        if token_quota is not UNSET:
-            self._services.audit_repo.write(
-                actor=ACTOR_ADMIN,
-                action="user.set_token_quota",
-                target=username,
-                payload=str(quota_arg) if quota_arg is not None else "",
-            )
-        if max_agents is not UNSET:
-            self._services.audit_repo.write(
-                actor=ACTOR_ADMIN,
-                action="user.set_max_agents",
-                target=username,
-                payload=str(max_agents_arg) if max_agents_arg is not None else "",
-            )
+        _write_resource_policy(
+            self._services,
+            row,
+            workspace_root_dir=workspace_root_dir,
+            token_quota=token_quota,
+            max_agents=max_agents,
+            actor=actor,
+        )
 
-    async def set_workspace_root_dir(self, username: str, workspace_root_dir: str | None) -> None:
-        await self.set_resource_policy(username, workspace_root_dir=workspace_root_dir)
+    async def set_workspace_root_dir(
+        self, username: str, workspace_root_dir: str | None, *, actor: str | None = None
+    ) -> None:
+        await self.set_resource_policy(username, workspace_root_dir=workspace_root_dir, actor=actor)
 
-    async def set_token_quota(self, username: str, token_quota: int | None) -> None:
-        await self.set_resource_policy(username, token_quota=token_quota)
+    async def set_token_quota(
+        self, username: str, token_quota: int | None, *, actor: str | None = None
+    ) -> None:
+        await self.set_resource_policy(username, token_quota=token_quota, actor=actor)
 
-    async def set_max_agents(self, username: str, max_agents: int | None) -> None:
-        await self.set_resource_policy(username, max_agents=max_agents)
+    async def set_max_agents(
+        self, username: str, max_agents: int | None, *, actor: str | None = None
+    ) -> None:
+        await self.set_resource_policy(username, max_agents=max_agents, actor=actor)
 
-    async def set_role(self, username: str, role: Role | str) -> None:
+    async def set_role(self, username: str, role: Role | str, *, actor: str | None = None) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
@@ -637,7 +781,7 @@ class UserManager:
             if current is not None:
                 current.role = role_id
         self._services.audit_repo.write(
-            actor=ACTOR_ADMIN,
+            actor=actor or ACTOR_SYSTEM,
             action="user.set_role",
             target=username,
             payload=role_id,
@@ -653,32 +797,13 @@ class UserManager:
             if current is not None:
                 current.display_name = display_name
 
-    async def set_email(self, username: str, email: str | None) -> None:
+    async def set_email(
+        self, username: str, email: str | None, *, actor: str | None = None
+    ) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-        normalized = parse_optional_email(email)
-        if normalized is not None:
-            owner = self._services.user_repo.get_by_email(normalized)
-            if owner is not None and owner.id != row.id:
-                raise OctopError(
-                    ErrorCode.EMAIL_TAKEN,
-                    f"email {normalized!r} already exists",
-                )
-        try:
-            self._services.user_repo.set_email(row.id, normalized)
-        except Exception as exc:
-            if _is_unique_violation(exc) and normalized is not None:
-                raise OctopError(
-                    ErrorCode.EMAIL_TAKEN,
-                    f"email {normalized!r} already exists",
-                ) from exc
-            raise
-        self._services.audit_repo.write(
-            actor=ACTOR_ADMIN,
-            action="user.set_email",
-            target=username,
-        )
+        _write_email(self._services, row, email, actor=actor)
 
     async def set_locale(self, username: str, locale: str) -> None:
         row = self._services.user_repo.get_by_username(username)
@@ -727,16 +852,18 @@ class UserManager:
         )
         self._services.user_repo.set_preferences_json(row.id, merged)
 
-    async def disable(self, username: str) -> None:
+    async def disable(self, username: str, *, actor: str | None = None) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
         async with self._lock:
             self._users.pop(username, None)
         self._services.user_repo.set_disabled(row.id, True)
-        self._services.audit_repo.write(actor=ACTOR_ADMIN, action="user.disable", target=username)
+        self._services.audit_repo.write(
+            actor=actor or ACTOR_SYSTEM, action="user.disable", target=username
+        )
 
-    async def enable(self, username: str) -> None:
+    async def enable(self, username: str, *, actor: str | None = None) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
@@ -751,18 +878,20 @@ class UserManager:
         )
         async with self._lock:
             self._users[username] = user
-        self._services.audit_repo.write(actor=ACTOR_ADMIN, action="user.enable", target=username)
+        self._services.audit_repo.write(
+            actor=actor or ACTOR_SYSTEM, action="user.enable", target=username
+        )
 
-    async def unlock_login(self, username: str) -> None:
+    async def unlock_login(self, username: str, *, actor: str | None = None) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
         self._services.user_repo.clear_login_lockout(row.id)
         self._services.audit_repo.write(
-            actor=ACTOR_ADMIN, action="user.unlock_login", target=username
+            actor=actor or ACTOR_SYSTEM, action="user.unlock_login", target=username
         )
 
-    async def remove(self, username: str) -> None:
+    async def remove(self, username: str, *, actor: str | None = None) -> None:
         row = self._services.user_repo.get_by_username(username)
         if row is None:
             raise OctopError(ErrorCode.NOT_FOUND, "user not found")
@@ -775,4 +904,6 @@ class UserManager:
         except OSError:
             logger.exception("rmtree failed for %s; user removed from DB anyway", user_dir)
         self._services.user_repo.delete(row.id)
-        self._services.audit_repo.write(actor=ACTOR_ADMIN, action="user.delete", target=username)
+        self._services.audit_repo.write(
+            actor=actor or ACTOR_SYSTEM, action="user.delete", target=username
+        )

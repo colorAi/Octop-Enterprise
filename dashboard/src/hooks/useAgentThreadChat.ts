@@ -4,13 +4,15 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { octopThreadsApi } from "../api/modules/octopThreads";
+import { isCompanyDesktop } from "../api/desktopRuntime";
 import { useChat } from "../pages/Chat/hooks/useChat";
 import {
   pickPreferredSession,
   toSession,
 } from "../pages/Chat/hooks/useSessions";
 
-export function useAgentThreadChat(agentId: string | null) {
+export function useAgentThreadChat(selectedAgentId: string | null) {
+  const agentId = isCompanyDesktop() ? selectedAgentId : null;
   const [threadId, setThreadId] = useState<string | null>(null);
   const [booting, setBooting] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);

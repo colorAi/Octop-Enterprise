@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Alert,
   App,
   Button,
   Collapse,
@@ -22,7 +21,6 @@ import { AgentAdvancedConfigFields } from "../../../components/AgentAdvancedConf
 import ExpertColorPicker from "../../../components/ExpertColorPicker";
 import AgentTrajectoryField from "./AgentTrajectoryField";
 import { workspaceApi } from "../../../api/modules/workspace";
-import { skillPackagesApi } from "../../../api/modules/skillPackages";
 import { apiErrorMessage, isNotFoundApiError } from "../../../utils/apiError";
 import { isAgentChatReady } from "../../../utils/agentError";
 import { useAgentFormResources } from "../../../hooks/useAgentFormResources";
@@ -65,13 +63,6 @@ import {
   type WelcomeConfigData,
 } from "./welcomeManifest";
 import { fetchConfigMdFiles } from "./expertFileGroups";
-import {
-  DEFAULT_BACKEND,
-  parseBackendSpec,
-  supportsHostSkillPackages,
-  type PathMapping,
-} from "./agentBackendForm";
-import AgentBackendFields from "./AgentBackendFields";
 import ExpertComposerDefaultsFields from "./ExpertComposerDefaultsFields";
 import SkillCatalogDrawer from "./SkillCatalogDrawer";
 import SubagentCatalogDrawer from "./SubagentCatalogDrawer";
@@ -130,9 +121,6 @@ interface EditFormValues {
   is_shared?: boolean;
   default_model: string;
   conversation_mode: ConversationMode;
-  backend_choice: string;
-  composite_default: string;
-  root_dir?: string;
   max_iters?: number;
   max_input_length?: number;
   temperature?: number;
@@ -227,9 +215,7 @@ function EditAgentDrawerBody({
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [agentSkills, setAgentSkills] = useState<SkillSummary[]>([]);
   const [agentSubagents, setAgentSubagents] = useState<SubagentSummary[]>([]);
-  const { models, modelsLoading, backends, backendsLoading } =
-    useAgentFormResources(true);
-  const [pathMappings, setPathMappings] = useState<PathMapping[]>([]);
+  const { models, modelsLoading } = useAgentFormResources(true);
   const [agentConfig, setAgentConfig] = useState<Record<string, unknown>>({});
   const [colorPalette, setColorPalette] = useState<string>(
     () => parseStoredColor(agent.color) ?? DEFAULT_PALETTE,
@@ -257,23 +243,9 @@ function EditAgentDrawerBody({
     [agentSubagents],
   );
 
-  const backendChoice =
-    Form.useWatch("backend_choice", form) ?? DEFAULT_BACKEND;
-  const watchedRootDir = Form.useWatch("root_dir", form);
-  const workspaceDirFromConfig =
-    typeof agentConfig.workspace_dir === "string"
-      ? agentConfig.workspace_dir
-      : null;
-  const skillPackagesSupported = supportsHostSkillPackages({
-    backendChoice,
-    rootDir: watchedRootDir,
-    workspaceDir: workspaceDirFromConfig,
-  });
-
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setPathMappings([]);
     setAgentConfig({});
 
     const load = async () => {
@@ -295,8 +267,6 @@ function EditAgentDrawerBody({
             ? ag.icon_url
             : null,
         );
-        const parsedBackend = parseBackendSpec(cfg.backend);
-        setPathMappings(parsedBackend.pathMappings);
 
         form.setFieldsValue({
           name: ag.name,
@@ -306,9 +276,6 @@ function EditAgentDrawerBody({
           is_shared: agent.is_shared ?? false,
           default_model: defaultModelToForm(ag.default_model),
           conversation_mode: parseConversationMode(cfg.conversation_mode),
-          backend_choice: parsedBackend.backendChoice,
-          composite_default: parsedBackend.compositeDefault,
-          root_dir: parsedBackend.rootDir,
           ...readAgentRuntimeFormValues(ag),
           enable_trajectory: cfg.enable_trajectory !== false,
           knowledge_base_ids: Array.isArray(ag.knowledge_base_ids)
@@ -392,6 +359,7 @@ function EditAgentDrawerBody({
         enable_trajectory: values.enable_trajectory === true,
         conversation_mode: values.conversation_mode,
       });
+      delete nextConfig.backend;
       delete nextConfig.color;
       delete nextConfig.icon_name;
       delete nextConfig.icon_url;
@@ -444,16 +412,6 @@ function EditAgentDrawerBody({
         }),
       });
 
-      if (!skillPackagesSupported) {
-        try {
-          await skillPackagesApi.replaceMounted(agent.agent_id, []);
-        } catch (pkgErr) {
-          message.warning(
-            apiErrorMessage(pkgErr, t("experts.skillPackagesClearFailed"), t),
-          );
-        }
-      }
-
       message.success(t("common.saveSuccess"));
       const defaultModel = defaultModelFromForm(values.default_model);
       onSaved({
@@ -480,7 +438,6 @@ function EditAgentDrawerBody({
     iconUrl,
     onClose,
     onSaved,
-    skillPackagesSupported,
     t,
   ]);
 
@@ -634,19 +591,6 @@ function EditAgentDrawerBody({
     }
   };
 
-  const addPathMapping = () =>
-    setPathMappings((prev) => [...prev, { path: "", backend: "" }]);
-  const removePathMapping = (index: number) =>
-    setPathMappings((prev) => prev.filter((_, i) => i !== index));
-  const updatePathMapping = (
-    index: number,
-    field: keyof PathMapping,
-    value: string,
-  ) =>
-    setPathMappings((prev) =>
-      prev.map((m, i) => (i === index ? { ...m, [field]: value } : m)),
-    );
-
   return (
     <>
       {loading ? (
@@ -789,27 +733,8 @@ function EditAgentDrawerBody({
                 />
               </Form.Item>
 
-              <AgentBackendFields
-                backends={backends}
-                backendsLoading={backendsLoading}
-                backendChoice={backendChoice}
-                pathMappings={pathMappings}
-                rootDirMode="edit"
-                disabled
-                onAddPathMapping={addPathMapping}
-                onRemovePathMapping={removePathMapping}
-                onUpdatePathMapping={updatePathMapping}
-              />
               <AgentTrajectoryField />
               <ExpertComposerDefaultsFields />
-              {!skillPackagesSupported ? (
-                <Alert
-                  type="info"
-                  showIcon
-                  style={{ marginTop: 12 }}
-                  message={t("experts.skillPackagesUnsupportedHint")}
-                />
-              ) : null}
             </Form>
 
             <Collapse

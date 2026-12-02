@@ -25,6 +25,8 @@ from octop.infra.agents.providers.reasoning import (
     reasoning_request_parameters,
 )
 from octop.infra.agents.settings.runtime_limits import agent_model_settings, agent_runtime_values
+from octop.infra.agents.settings.tool_catalog import normalize_tools_disabled
+from octop.infra.backend.isolation import isolation_enabled
 from octop.infra.company_runtime import PROTOCOL_VERSION
 from octop.infra.company_runtime.model_context import model_token_limits
 from octop.infra.db.repos.company_runtime import CompanyRuntimeRepo, RuntimeConflict, encode
@@ -132,6 +134,7 @@ class CompanyRuntimeService:
         self.identity = identity
         self.repo = CompanyRuntimeRepo(self.services.db)
         self.owner = int(identity["owner_user_id"])
+        self.desktop_only = isolation_enabled(getattr(server, "config", self.services.config))
 
     async def authorize(
         self, agent_id: str, thread_id: str | None = None, *, execution: bool = True
@@ -196,15 +199,17 @@ class CompanyRuntimeService:
     def agent(self, agent_id: str) -> Any:
         return self.server.app_runtime.agent_registry.get_agent(agent_id)
 
-    async def media_agent(self, agent_id: str) -> Any:
-        """Desktop snapshots do not load a server executor; media needs one."""
+    async def media_workspace(self, agent_id: str) -> Any:
+        """Access task media after device and capability authorization."""
         registry = self.server.app_runtime.agent_registry
+        if self.desktop_only:
+            return await offload(registry.workspace_for_agent, agent_id)
         if getattr(self.server, "role", None) == "worker":
             await registry.ensure_runtime(agent_id)
         resources = getattr(self.server, "employee_resources", None)
         if resources is not None:
             await resources.prepare(agent_id)
-        return self.agent(agent_id)
+        return self.agent(agent_id).workspace
 
     async def require_capability(self, task_id: str, capability: str) -> dict[str, Any]:
         task = await self.task(task_id, active=True)
@@ -221,12 +226,16 @@ class CompanyRuntimeService:
         resources = getattr(self.server, "employee_resources", None)
         assigned = await resources.snapshot(self.owner, agent_id) if resources is not None else None
         definition = assigned["definition"] if assigned is not None else None
-        detached = getattr(self.server, "role", None) == "worker" and definition is not None
+        detached = self.desktop_only or (
+            getattr(self.server, "role", None) == "worker" and definition is not None
+        )
+        agent = None
         if detached:
-            assert definition is not None
             workspace = await registry.desktop_context_workspace(agent_id)
             factory = registry.company_model_factory()
-            default_model = definition["fields"]["default_model"]
+            default_model = (
+                definition["fields"]["default_model"] if definition else row.default_model
+            )
         else:
             if getattr(self.server, "role", None) == "worker":
                 await registry.ensure_runtime(agent_id)
@@ -259,11 +268,23 @@ class CompanyRuntimeService:
                 instructions.append(f"\n--- Company {path} ---\n{content}")
         from octop.infra.company_runtime.skills import snapshot_skills
 
-        skills = (
-            assigned["assets"]
-            if assigned is not None
-            else await snapshot_skills(agent, self.services.paths.root / "company-runtime-skills")
-        )
+        if assigned is not None:
+            skills = assigned["assets"]
+        else:
+            from octop.infra.company_runtime.skills import snapshot_workspace_skills
+
+            cache = self.services.paths.root / "company-runtime-skills"
+            if detached:
+                async with registry.source_workspace(agent_id) as source:
+                    summaries = await registry.list_skill_summaries(agent_id, workspace=source)
+                    skills = await snapshot_workspace_skills(
+                        source,
+                        summaries,
+                        cache,
+                        extra=await offload(registry.skill_package_dirs, agent_id),
+                    )
+            else:
+                skills = await snapshot_skills(agent, cache)
         from octop.infra.users.model_access import ModelAccess
 
         models = await offload(
@@ -282,6 +303,7 @@ class CompanyRuntimeService:
             else set(CAPABILITIES)
         )
         capabilities = {item[0]: identity in granted for identity, item in CAPABILITIES.items()}
+        config = json.loads(row.config_json or "{}")
         snapshot = {
             "agent_id": agent_id,
             "name": definition["fields"]["name"] if definition else row.name,
@@ -293,13 +315,15 @@ class CompanyRuntimeService:
                 for ref in models
             },
             "default_model": default_model,
+            "engine_version": "1.1.0",
             "harness_version": version("octop-harness"),
             "protocol_version": PROTOCOL_VERSION,
             "capabilities": capabilities,
+            "tools_disabled": normalize_tools_disabled(
+                (definition if definition is not None else config).get("tools_disabled")
+            ),
             "runtime_settings": (
-                definition["runtime_settings"]
-                if definition
-                else agent_runtime_values(json.loads(row.config_json or "{}"))
+                definition["runtime_settings"] if definition else agent_runtime_values(config)
             ),
         }
         snapshot["version"] = hashlib.sha256(encode(snapshot).encode()).hexdigest()
@@ -334,9 +358,20 @@ class CompanyRuntimeService:
             self.services.usage_repo,
             self.owner,
         )
+        if body.get("mcp_servers"):
+            if body.get("conversation_mode") in {"ask", "plan"}:
+                raise denied("company_mcp_requires_craft", 403)
+            from octop.infra.company_runtime.mcp import describe_tools
+
+            # An accepted request already has its pinned tool list. acquire() checks
+            # the original request and ownership before returning that snapshot.
+            if not await offload(self.repo.task, body["task_id"]):
+                snapshot["mcp_tools"] = await describe_tools(self, body["mcp_servers"])
         request = {
             k: v for k, v in body.items() if k not in {"recovery_token", "installation_token"}
         }
+        if not request.get("mcp_servers"):
+            request.pop("mcp_servers", None)
         if not request.get("project_id"):
             request.pop("project_id", None)
         if not request.get("edit_message_id"):
@@ -387,6 +422,20 @@ class CompanyRuntimeService:
         task = await self.task(task_id)
         payload = body["payload"]
         inputs = []
+        if payload.get("kind") == "interrupted_output" or body["event_id"] == task_id + "_stopped":
+            content = payload.get("content")
+            if (
+                payload.get("kind") != "interrupted_output"
+                or body["event_id"] != task_id + "_stopped"
+                or not isinstance(content, list)
+                or not all(
+                    isinstance(block, dict)
+                    and block.get("type") in ("text", "thinking")
+                    and isinstance(block.get(block["type"]), str)
+                    for block in content
+                )
+            ):
+                raise denied("invalid_interrupted_output", 422)
         if payload.get("kind") == "messages":
             try:
                 raw_messages = payload["messages"]
@@ -422,7 +471,7 @@ class CompanyRuntimeService:
         return {"accepted": inserted, "seq": body["seq"]}
 
     async def with_memory(self, agent_id: str, operation: Any) -> Any:
-        if getattr(self.server, "role", None) == "worker":
+        if self.desktop_only or getattr(self.server, "role", None) == "worker":
             from octop.infra.company_runtime.memory import with_company_memory
 
             return await self.server.management_io.run(
@@ -475,13 +524,21 @@ class CompanyRuntimeService:
 
         await self.with_memory(task["agent_id"], capture)
 
+    async def authorize_model_stream(self, task_id: str, ref: str) -> None:
+        from octop.infra.users.model_access import ModelAccess
+
+        task = await self.task(task_id, active=True)
+        if ref not in json.loads(task["expert_json"])["models"]:
+            raise denied("model_not_available", 403)
+        await offload(ModelAccess(self.services).require, self.owner, ref)
+
     async def model(self, task_id: str, body: dict[str, Any]) -> AsyncGenerator[str, None]:
         task = await self.task(task_id, active=True)
         snapshot = json.loads(task["expert_json"])
         ref = body["model"]
         factory = (
             self.server.app_runtime.agent_registry.company_model_factory()
-            if getattr(self.server, "role", None) == "worker"
+            if self.desktop_only or getattr(self.server, "role", None) == "worker"
             else self.agent(task["agent_id"]).model_factory
         )
         if ref not in snapshot["models"] or ref not in factory.list_refs():
@@ -804,10 +861,13 @@ class CompanyRuntimeService:
                 "empty_reason": None if hits else "no_matches",
             }
 
+        operation = body["operation_id"]
+        if operation.lower().startswith(("model-stream:", "mcp:")):
+            raise denied("operation_id_reserved", 422)
+
         def perform(memory: Any) -> Any:
             if memory is None:
                 raise denied("company_memory_unavailable", 503)
-            operation = body["operation_id"]
             old = self.repo.begin_operation(
                 task_id, operation, hashlib.sha256(encode(body).encode()).hexdigest()
             )

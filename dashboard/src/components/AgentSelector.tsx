@@ -15,7 +15,6 @@ import {
 } from "../utils/agentSelector";
 import { isTeamAgent } from "../utils/teamAgent";
 import { ExpertIcon } from "../pages/Experts/components/iconForName";
-import RemoteExpertHint from "../pages/Chat/components/RemoteExpertHint";
 import styles from "./AgentSelector.module.less";
 
 interface AgentSelectorProps {
@@ -98,38 +97,28 @@ function AgentChip({
   measure?: boolean;
   groupKey?: string;
 }) {
-  const { t } = useTranslation();
   const accent = agentAccent(agent);
-  const disconnected = Boolean(agent.bridge_disconnected);
-  const title = disconnected
-    ? `${agent.name} · ${t("agentSelector.disconnected")}`
-    : agent.description ?? agent.name;
+  const title = agent.description ?? agent.name;
   return (
     <button
       type="button"
       tabIndex={measure ? -1 : undefined}
       data-chip-id={measure ? agent.agent_id : undefined}
       data-group-key={measure ? groupKey : undefined}
-      className={`${active ? styles.chipActive : styles.chip}${
-        disconnected ? ` ${styles.chipDisconnected}` : ""
-      }`}
+      className={active ? styles.chipActive : styles.chip}
       style={{ "--chip-accent": accent } as React.CSSProperties}
       onClick={() => onSelect(agent.agent_id)}
       title={title}
     >
       <AgentIcon agent={agent} size={16} className={styles.chipIcon} />
       <span className={styles.chipName}>{agent.name}</span>
-      <span
-        className={styles.stateDot}
-        data-state={disconnected ? "failed" : agent.state}
-      />
+      <span className={styles.stateDot} data-state={agent.state} />
     </button>
   );
 }
 
-function moreItemLabel(agent: OctopAgent, disconnectedLabel: string) {
+function moreItemLabel(agent: OctopAgent) {
   const accent = agentAccent(agent);
-  const disconnected = Boolean(agent.bridge_disconnected);
   return (
     <span className={styles.optionRow}>
       <AgentIcon
@@ -139,14 +128,7 @@ function moreItemLabel(agent: OctopAgent, disconnectedLabel: string) {
         style={{ color: accent }}
       />
       <span className={styles.chipName}>{agent.name}</span>
-      {disconnected ? (
-        <span className={styles.optionDesc}>{disconnectedLabel}</span>
-      ) : null}
-      <RemoteExpertHint agent={agent} compact />
-      <span
-        className={styles.stateDot}
-        data-state={disconnected ? "failed" : agent.state}
-      />
+      <span className={styles.stateDot} data-state={agent.state} />
     </span>
   );
 }
@@ -176,26 +158,12 @@ export default function AgentSelector({
   const expertsLabel = t("agentSelector.expertsGroup", "专家");
   const teamsLabel = t("agentSelector.teamsGroup", "团队");
   const expertGroups = useMemo(
-    () =>
-      labelSelectorGroups(soloSelectable, expertsLabel, (name) =>
-        t("agentSelector.remoteKindGroup", {
-          name,
-          kind: expertsLabel,
-          defaultValue: "{{name}}·{{kind}}",
-        }),
-      ),
-    [expertsLabel, soloSelectable, t],
+    () => labelSelectorGroups(soloSelectable, expertsLabel),
+    [expertsLabel, soloSelectable],
   );
   const teamGroups = useMemo(
-    () =>
-      labelSelectorGroups(teamSelectable, teamsLabel, (name) =>
-        t("agentSelector.remoteKindGroup", {
-          name,
-          kind: teamsLabel,
-          defaultValue: "{{name}}·{{kind}}",
-        }),
-      ),
-    [t, teamSelectable, teamsLabel],
+    () => labelSelectorGroups(teamSelectable, teamsLabel),
+    [teamSelectable, teamsLabel],
   );
   const showGroupLabels = showSelectorGroupLabels(
     expertGroups,
@@ -259,17 +227,12 @@ export default function AgentSelector({
 
   if (selectable.length === 0 && allTeams.length === 0) return null;
 
-  const disconnectedLabel = t("agentSelector.disconnected");
   const selectOptions: DefaultOptionType[] = showGroupLabels
     ? labeledGroups.map((group) => ({
-        label: group.disconnected
-          ? `${group.label} · ${disconnectedLabel}`
-          : group.label,
-        options: group.agents.map((agent) =>
-          selectOption(agent, disconnectedLabel),
-        ),
+        label: group.label,
+        options: group.agents.map((agent) => selectOption(agent)),
       }))
-    : selectable.map((agent) => selectOption(agent, disconnectedLabel));
+    : selectable.map((agent) => selectOption(agent));
   const hint = activeIsHiddenTeam
     ? t("agentSelector.teamNeedsExpert", {
         name: activeAgent?.name ?? "",
@@ -298,18 +261,16 @@ export default function AgentSelector({
     ? overflowGroups.map((group) => ({
         type: "group",
         key: `${group.key}-${group.label}`,
-        label: group.disconnected
-          ? `${group.label} · ${disconnectedLabel}`
-          : group.label,
+        label: group.label,
         children: group.agents.map((agent) => ({
           key: agent.agent_id,
-          label: moreItemLabel(agent, disconnectedLabel),
+          label: moreItemLabel(agent),
         })),
       }))
     : overflowGroups.flatMap((group) =>
         group.agents.map((agent) => ({
           key: agent.agent_id,
-          label: moreItemLabel(agent, disconnectedLabel),
+          label: moreItemLabel(agent),
         })),
       );
 
@@ -327,7 +288,6 @@ export default function AgentSelector({
             data-group-key={measure ? groupKey : undefined}
           >
             {group.label}
-            {group.disconnected ? ` · ${disconnectedLabel}` : ""}
           </span>
         ) : null}
         {group.agents.map((agent) => (
@@ -405,7 +365,6 @@ export default function AgentSelector({
               const agent = selectable.find((a) => a.agent_id === opt.value);
               if (!agent) return opt.label;
               const accent = agentAccent(agent);
-              const disconnected = Boolean(agent.bridge_disconnected);
               return (
                 <div className={styles.optionRowMulti}>
                   <AgentIcon
@@ -416,21 +375,13 @@ export default function AgentSelector({
                   />
                   <div className={styles.optionMeta}>
                     <div className={styles.optionName}>{agent.name}</div>
-                    {disconnected ? (
-                      <div className={styles.optionDesc}>
-                        {disconnectedLabel}
-                      </div>
-                    ) : agent.description ? (
+                    {agent.description ? (
                       <div className={styles.optionDesc}>
                         {agent.description}
                       </div>
                     ) : null}
                   </div>
-                  <RemoteExpertHint agent={agent} compact />
-                  <span
-                    className={styles.stateDot}
-                    data-state={disconnected ? "failed" : agent.state}
-                  />
+                  <span className={styles.stateDot} data-state={agent.state} />
                 </div>
               );
             }}
@@ -442,9 +393,8 @@ export default function AgentSelector({
   );
 }
 
-function selectOption(agent: OctopAgent, disconnectedLabel: string) {
+function selectOption(agent: OctopAgent) {
   const accent = agentAccent(agent);
-  const disconnected = Boolean(agent.bridge_disconnected);
   return {
     value: agent.agent_id,
     label: (
@@ -456,9 +406,8 @@ function selectOption(agent: OctopAgent, disconnectedLabel: string) {
           style={{ color: accent }}
         />
         <span className={styles.chipName}>{agent.name}</span>
-        <RemoteExpertHint agent={agent} compact />
       </span>
     ),
-    title: disconnected ? `${agent.name} · ${disconnectedLabel}` : agent.name,
+    title: agent.name,
   };
 }

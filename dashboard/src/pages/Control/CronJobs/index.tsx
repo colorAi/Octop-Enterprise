@@ -1,17 +1,9 @@
 import { useState, useEffect } from "react";
-import {
-  Button,
-  Card,
-  Empty,
-  Form,
-  Segmented,
-  Spin,
-  Tooltip,
-  Alert,
-} from "antd";
+import { Button, Card, Empty, Form, Segmented, Spin, Tooltip } from "antd";
 import { LayoutGrid, List, RefreshCw } from "lucide-react";
 import type { CronJobSpecOutput } from "../../../api/types";
 import { useTranslation } from "react-i18next";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
 import { useNavigate } from "react-router-dom";
 import { setPendingPrefillText } from "../../Chat/hooks/chatStore";
 import {
@@ -274,15 +266,6 @@ function CronJobsPage() {
       subtitle={t("pageShell.tasks.subtitle")}
       agentScoped
     >
-      {activeAgent?.bridge ? (
-        <Alert
-          type="info"
-          showIcon
-          message={t("chat.remoteExpert.editBanner")}
-          description={t("chat.remoteExpert.editTasks")}
-          style={{ marginBottom: 12 }}
-        />
-      ) : null}
       {showToolbar ? (
         <div className={styles.gridToolbar}>
           <span className={styles.gridCount}>
@@ -342,7 +325,7 @@ function CronJobsPage() {
         <CronJobsEmptyState
           onCreate={handleCreate}
           onSuggestionClick={handleSuggestionClick}
-          suggestions={taskExamples}
+          suggestions={isCompanyDesktop() ? taskExamples : []}
         />
       ) : (
         <div
@@ -362,6 +345,7 @@ function CronJobsPage() {
                   key={job.id}
                   job={job}
                   timeZone={cronTimezone}
+                  onDetail={handleDetail}
                   onToggleEnabled={handleToggleEnabled}
                   onExecuteNow={handleExecuteNow}
                   onEdit={handleEdit}
@@ -406,6 +390,7 @@ function CronJobsPage() {
         job={detailJob}
         timeZone={cronTimezone}
         onClose={handleDetailClose}
+        onBound={() => void refetchJobs(true)}
       />
 
       <ExecuteNowModal

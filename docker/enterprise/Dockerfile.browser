@@ -1,0 +1,13 @@
+# Optional browser add-on image: layers Playwright + Chromium onto the enterprise image.
+ARG ENTERPRISE_IMAGE=octop-enterprise:latest
+FROM ${ENTERPRISE_IMAGE}
+USER root
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/octop-browser
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev --extra browser --extra local-embedding \
+    && apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && python -m playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && chown -R octop:octop /opt/octop-browser
+USER 1000:1000
+RUN --network=none VERIFY_BROWSER=1 python /usr/local/libexec/octop/verify_runtime.py

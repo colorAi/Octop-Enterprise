@@ -66,6 +66,8 @@ export interface OctopUser {
   avatar_icon?: string | null;
   /** Uploaded portrait. Shown ahead of the preset when present. */
   avatar_url?: string | null;
+  /** Whether this user can access the server's public SkillHub / ClawHub integration. */
+  public_skillhub_enabled?: boolean;
 }
 
 export interface LoginResponse {

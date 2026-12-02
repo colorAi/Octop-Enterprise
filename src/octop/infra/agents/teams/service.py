@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from octop.config import OctopConfig
 from octop.infra.agents.settings.tool_catalog import BUILTIN_TOOL_CATALOG
 from octop.infra.agents.teams.jobs import TeamJobTracker
 from octop.infra.db.repos.agents import AgentRow
@@ -68,10 +69,10 @@ def team_icon_url(stored: str | None) -> str:
     return text
 
 
-def _user_may_use_member(row: AgentRow, user: Any) -> bool:
+def _user_may_use_member(row: AgentRow, user: Any, config: OctopConfig | None) -> bool:
     from octop.infra.backend.isolation import isolation_enabled
 
-    if getattr(user, "is_admin", False) and not isolation_enabled():
+    if getattr(user, "is_admin", False) and not isolation_enabled(config):
         return True
     if row.user_id is not None and row.user_id == getattr(user, "id", None):
         return True
@@ -119,7 +120,9 @@ class TeamService:
         repos: RepoBundle,
         jobs: TeamJobTracker | None = None,
         workspace_for: Callable[[str], Any] | None = None,
+        config: OctopConfig | None = None,
     ) -> None:
+        self.config = config
         self._repos = repos
         self.jobs = jobs or TeamJobTracker()
         self._workspace_for = workspace_for
@@ -197,7 +200,11 @@ class TeamService:
                 continue
             seen.add(member_id)
             row = self._repos.agent_repo.get(member_id)
-            if row is None or is_team_agent(row) or not _user_may_use_member(row, user):
+            if (
+                row is None
+                or is_team_agent(row)
+                or not _user_may_use_member(row, user, self.config)
+            ):
                 invalid.append(member_id)
                 continue
             out.append(member_id)
@@ -261,7 +268,7 @@ class TeamService:
         from octop.infra.backend.isolation import isolation_enabled
 
         members = self.validate_member_ids(user, member_ids)
-        if not isolation_enabled():
+        if not isolation_enabled(self.config):
             return members
         resolved = [
             (await registry.instantiate_shared(member, user.id)).agent_id for member in members

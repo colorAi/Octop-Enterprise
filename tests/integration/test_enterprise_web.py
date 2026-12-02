@@ -224,6 +224,51 @@ async def test_runtime_forwarding_preserves_auth_and_does_not_retry(env):
         await client.aclose()
 
 
+async def test_worker_login_receives_the_client_address_and_scheme_resolved_by_web(
+    env, monkeypatch
+):
+    from fastapi import FastAPI
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    from octop.api.routers import auth
+    from tests.support.auth import login
+
+    _, server, _ = env
+    web_ip = "10.51.73.3"
+    edge_ip = "10.51.73.2"
+    observed = []
+
+    def record_login_peer(request):
+        ip = auth.resolve_client_ip(request)
+        observed.append((ip, request.url.scheme))
+        return ip
+
+    monkeypatch.setattr(auth, "_client_ip", record_login_peer)
+    worker = FastAPI()
+    worker.state.octop_server = server
+    worker.include_router(auth.router, prefix="/api/auth")
+    transport = httpx.ASGITransport(app=ProxyHeadersMiddleware(worker, web_ip), client=(web_ip, 1))
+    async with httpx.AsyncClient(transport=transport) as upstream:
+        web = ProxyHeadersMiddleware(
+            build_web_app(server, "http://worker", runtime_client=upstream), edge_ip
+        )
+        for peer, forwarded, expected in [
+            (
+                edge_ip,
+                {"X-Forwarded-For": "172.25.3.17", "X-Forwarded-Proto": "https"},
+                ("172.25.3.17", "https"),
+            ),
+            ("172.25.3.18", {}, ("172.25.3.18", "http")),
+        ]:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=web, client=(peer, 1)),
+                base_url="http://office",
+                headers=forwarded,
+            ) as caller:
+                assert await login(caller)
+                assert observed.pop() == expected
+
+
 async def test_web_forwarder_rejects_oversized_chunked_upload_with_413(env, monkeypatch):
     _, server, headers = env
     monkeypatch.setattr(server, "config", replace(server.config, max_upload_mb=1))

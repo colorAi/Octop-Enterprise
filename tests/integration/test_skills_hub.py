@@ -3,6 +3,7 @@ and POST /api/agents/{id}/skills/hub/install."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,30 @@ async def test_hub_install_requires_auth(env: Any) -> None:
 # --- authenticated search tests ---------------------------------------------
 
 
+async def test_hub_disabled_by_default_returns_403(env: Any) -> None:
+    c, srv, auth, aid = env
+    assert srv.config.enable_public_skillhub is False
+    for method, path, kwargs in (
+        ("GET", "/api/skills/hub/search", {}),
+        ("GET", "/api/skills/hub/rankings", {}),
+        ("GET", f"/api/agents/{aid}/skills/hub/search", {}),
+        ("GET", f"/api/agents/{aid}/skills/hub/rankings", {}),
+        (
+            "POST",
+            f"/api/agents/{aid}/skills/hub/install",
+            {"json": {"skill_name": "file-reader", "enable": True}},
+        ),
+        (
+            "POST",
+            f"/api/agents/{aid}/skills/import",
+            {"json": {"bundle_url": "https://clawhub.ai/demo/file-reader"}},
+        ),
+    ):
+        r = await c.request(method, path, headers=auth, **kwargs)
+        assert r.status_code == 403, (path, r.status_code, r.text)
+        assert r.json()["error"]["code"] == "FORBIDDEN"
+
+
 async def test_hub_search_returns_list(
     env: Any,
     monkeypatch: pytest.MonkeyPatch,
@@ -57,7 +82,8 @@ async def test_hub_search_returns_list(
 
     monkeypatch.setattr(skillhub_market, "search_skillhub", fake_search)
 
-    c, _srv, auth, aid = env
+    c, srv, auth, aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     r = await c.get(f"/api/agents/{aid}/skills/hub/search", headers=auth)
     assert r.status_code == 200
     assert r.json() == []
@@ -89,7 +115,8 @@ async def test_hub_search_with_query(
 
     monkeypatch.setattr(skillhub_market, "search_skillhub", fake_search)
 
-    c, _srv, auth, aid = env
+    c, srv, auth, aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     r = await c.get(
         f"/api/agents/{aid}/skills/hub/search",
         headers=auth,
@@ -123,7 +150,8 @@ async def test_hub_rankings_returns_dict(
         fake_fetch_rankings,
     )
 
-    c, _srv, auth, aid = env
+    c, srv, auth, aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     r = await c.get(
         f"/api/agents/{aid}/skills/hub/rankings",
         headers=auth,
@@ -138,7 +166,8 @@ async def test_hub_rankings_returns_dict(
 
 async def test_hub_install_unknown_skill(env: Any) -> None:
     """POST with a nonexistent skill → client/upstream error (not success)."""
-    c, _srv, auth, aid = env
+    c, srv, auth, aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     r = await c.post(
         f"/api/agents/{aid}/skills/hub/install",
         headers=auth,
@@ -189,7 +218,8 @@ async def test_hub_install_persists_market_name_and_icon(
     monkeypatch.setattr(skillhub_market, "download_skillhub_package", fake_download)
     monkeypatch.setattr(skills_router, "_ensure_skillhub_cli", unexpected_cli)
 
-    c, _srv, auth, _main_aid = env
+    c, srv, auth, _main_aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     await seed_openai_provider(c, auth)
     aid = await create_agent(c, auth)
     icon_url = "https://cdn.example.com/skill.png"
@@ -270,7 +300,8 @@ async def test_hub_install_falls_back_to_cli_on_http_failure(
     monkeypatch.setattr(skills_router, "_upgrade_skillhub_cli", fake_upgrade)
     monkeypatch.setattr(skills_router, "_run_skillhub_cmd", fake_run)
 
-    c, _srv, auth, _main_aid = env
+    c, srv, auth, _main_aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     await seed_openai_provider(c, auth)
     aid = await create_agent(c, auth)
     r = await c.post(
@@ -305,7 +336,8 @@ async def test_hub_install_does_not_fallback_after_package_validation_failure(
     monkeypatch.setattr(skillhub_market, "download_skillhub_package", invalid_download)
     monkeypatch.setattr(skills_router, "_ensure_skillhub_cli", unexpected_cli)
 
-    c, _srv, auth, _main_aid = env
+    c, srv, auth, _main_aid = env
+    srv.config = replace(srv.config, enable_public_skillhub=True)
     await seed_openai_provider(c, auth)
     aid = await create_agent(c, auth)
     r = await c.post(

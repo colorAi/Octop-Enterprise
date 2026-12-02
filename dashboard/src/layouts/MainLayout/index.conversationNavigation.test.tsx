@@ -15,6 +15,17 @@ import {
 } from "../ConversationNavigation";
 import { useConversationPageVisible } from "../../hooks/useConversationPageVisible";
 
+it("offers a web page refresh when a worker update is ready", async () => {
+  vi.stubEnv("VITE_DESKTOP_BUNDLE", "0");
+  render(<Workspace />);
+  fireEvent(window, new Event("pwa:update-ready"));
+  expect(
+    await screen.findByRole("button", { name: "pwa.updateNow" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "pwa.later" }));
+  expect(screen.queryByRole("button", { name: "pwa.updateNow" })).toBeNull();
+});
+
 const mount = vi.hoisted(() => ({ agent: vi.fn(), company: vi.fn() }));
 const identity = vi.hoisted(() => ({ id: 1 }));
 
@@ -70,7 +81,6 @@ vi.mock("../../components/RailEdgeControl", () => ({ default: () => null }));
 vi.mock("../../components/PrivateExpertBoundary", () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../../components/PwaUpdatePrompt", () => ({ default: () => null }));
 vi.mock("../../components/ClientConfigUpdatePrompt", () => ({
   default: () => null,
 }));
@@ -79,9 +89,6 @@ vi.mock("../../components/GroupExpertSyncBanner", () => ({
 }));
 vi.mock("../../components/PwaInstallPrompt", () => ({
   PwaAutoPrompt: () => null,
-}));
-vi.mock("../../context/ServiceRestartContext", () => ({
-  ServiceRestartProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../../context/BackupOperationContext", () => ({
   BackupOperationProvider: ({ children }: { children: ReactNode }) => children,
@@ -143,9 +150,17 @@ function Workspace({ path = "/chat/expert/thread-one" }: { path?: string }) {
 }
 
 beforeEach(() => {
+  vi.stubEnv("VITE_DESKTOP_BUNDLE", "1");
   mount.agent.mockClear();
   mount.company.mockClear();
   identity.id = 1;
+});
+
+it("opens an old web expert link without mounting the conversation or allocating an instance", async () => {
+  vi.unstubAllEnvs();
+  render(<Workspace />);
+  expect(await screen.findByText("chat.desktopOnly")).toBeInTheDocument();
+  expect(mount.agent).not.toHaveBeenCalled();
 });
 
 it("keeps both pages and drafts mounted while switching Agent/company repeatedly", async () => {

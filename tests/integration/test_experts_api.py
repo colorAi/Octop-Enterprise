@@ -7,6 +7,7 @@ shape matches production exactly.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -274,11 +275,60 @@ async def test_create_agent_from_expert_rejects_unknown_package_before_creation(
     }
 
 
+async def test_expert_hub_disabled_by_default(env: Any) -> None:
+    c, server, auth = env
+    assert server.config.enable_public_skillhub is False
+    for method, path, kwargs in (
+        ("GET", "/api/experts/hub", {}),
+        ("GET", "/api/experts/hub/demo", {}),
+        ("POST", "/api/experts/hub/demo/install", {"json": {}}),
+    ):
+        r = await c.request(method, path, headers=auth, **kwargs)
+        assert r.status_code == 403, (path, r.status_code, r.text)
+        assert r.json()["error"]["code"] == "FORBIDDEN"
+
+
+async def test_enabled_public_market_is_admin_only(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from octop.api.routers import experts
+    from tests.support.auth import create_user
+
+    client, server, admin = env
+    employee = await create_user(
+        client, admin, username="staff", permissions=["experts", "skill_packages"]
+    )
+    server.config = replace(server.config, enable_public_skillhub=True)
+    monkeypatch.setattr(experts, "browse_skillsets", lambda *args, **kwargs: ([], []))
+
+    assert (await client.get("/api/experts/hub", headers=admin)).status_code == 200
+    for path in (
+        "/api/experts/hub",
+        "/api/experts/hub/demo",
+        "/api/skills/hub/search",
+        "/api/skill-packages/hub/search",
+    ):
+        response = await client.get(path, headers=employee)
+        assert response.status_code == 403, path
+    for path, body in (
+        ("/api/experts/hub/demo/install", {}),
+        ("/api/skill-packages/from-skillhub", {"slug": "demo"}),
+        ("/api/agents/from-expert/default", {"hub_skills": [{"skill_name": "demo"}]}),
+    ):
+        response = await client.post(path, headers=employee, json=body)
+        assert response.status_code == 403, path
+    for headers, enabled in ((admin, True), (employee, False)):
+        response = await client.get("/api/auth/me", headers=headers)
+        assert response.json()["public_skillhub_enabled"] is enabled
+    assert (await client.get("/api/experts", headers=employee)).status_code == 200
+
+
 async def test_hub_install_mounts_skill_packages(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from octop.api.routers import experts as experts_router
     from octop.infra.agents.manager import AgentCreateSpec
 
     c, server, auth = env
+    server.config = replace(server.config, enable_public_skillhub=True)
     package_id = (
         await c.post(
             "/api/skill-packages",
@@ -327,7 +377,8 @@ async def test_hub_install_rejects_unknown_package_before_creation(
 ) -> None:
     from octop.api.routers import experts as experts_router
 
-    c, _server, auth = env
+    c, server, auth = env
+    server.config = replace(server.config, enable_public_skillhub=True)
     create_called = False
 
     async def fake_create_skillhub_market_agent(**_kwargs: Any) -> Any:
@@ -365,14 +416,14 @@ async def test_get_expert_includes_file_contents(env: Any) -> None:
 
 async def test_get_expert_file_contents_limited_to_preview_paths(env: Any) -> None:
     c, _srv, auth = env
-    r = await c.get("/api/experts/stock-assistant", headers=auth)
+    r = await c.get("/api/experts/engineering", headers=auth)
     assert r.status_code == 200
     body = r.json()
     names = {item["name"] for item in body["file_contents"]}
     assert names == set(body["prompt_files"]) | {
         f for f in body["files"] if f.startswith("skills/")
     }
-    assert "skills/stock-info/SKILL.md" in names
+    assert "skills/code-review/SKILL.md" in names
     assert "manifest.json" not in names
 
 

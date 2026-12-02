@@ -127,10 +127,10 @@ async def test_register_failure_sets_runtime_error(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_reload_channels_from_db_unregisters_old_and_registers_enabled(
+async def test_reload_channels_from_db_ignores_retired_external_channels(
     tmp_path: Path,
 ) -> None:
-    """Hot restore path: drop live IM channels, keep builtins, register DB rows."""
+    """Enterprise retires external IM channels while keeping internal ws/cli channels intact."""
     from octop.infra.gateway.cli import CLI_CHANNEL_ID
     from octop.infra.gateway.ws import WS_CHANNEL_ID
 
@@ -143,23 +143,11 @@ async def test_reload_channels_from_db_unregisters_old_and_registers_enabled(
     gw._channel_manager.add_channel = add_channel
     gw._channel_manager.get_channel = MagicMock(return_value=MagicMock())
     gw._processor = MagicMock()
-    gw._set_runtime_status("old-ch", connected=True)
-    gw._set_runtime_status("stale-status", connected=False, reason="error")
-
-    row = _fake_row("new-ch")
-    gw._repos.channel_repo.list_all = MagicMock(return_value=[row])  # type: ignore[method-assign]
 
     await gw.reload_channels_from_db()
 
     remove_channel.assert_awaited_once_with("old-ch")
-    add_channel.assert_awaited_once()
-    assert add_channel.await_args is not None
-    assert add_channel.await_args.kwargs["channel_id"] == "new-ch"
-    assert gw.get_runtime_status("old-ch") is None
-    assert gw.get_runtime_status("stale-status") is None
-    status = gw.get_runtime_status("new-ch")
-    assert status is not None
-    assert status.connected is True
+    add_channel.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -1,15 +1,17 @@
-import { Layout } from "antd";
+import { Layout, Result } from "antd";
+import { useTranslation } from "react-i18next";
+import { isCompanyDesktop } from "../../api/desktopRuntime";
+import { useDesktopWorkspace } from "../../context/DesktopWorkspaceContext";
 import { lazy, Suspense, useEffect, useState, useCallback } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
 import Sidebar from "../Sidebar";
 import Header from "../Header";
 import RailEdgeControl from "../../components/RailEdgeControl";
 import PageLoading from "../../components/PageLoading";
-import { ServiceRestartProvider } from "../../context/ServiceRestartContext";
 import { BackupOperationProvider } from "../../context/BackupOperationContext";
-import PwaUpdatePrompt from "../../components/PwaUpdatePrompt";
 import ClientConfigUpdatePrompt from "../../components/ClientConfigUpdatePrompt";
 import { PwaAutoPrompt } from "../../components/PwaInstallPrompt";
+import PwaUpdatePrompt from "../../components/PwaUpdatePrompt";
 import {
   routeConfigs,
   resolveSelectedKey,
@@ -56,6 +58,10 @@ function getSavedCollapsed(): boolean {
  * per thread without remounting the whole page.
  */
 function ChatWithKey() {
+  const { t } = useTranslation();
+  const desktop = useDesktopWorkspace();
+  if (!desktop.available && !isCompanyDesktop())
+    return <Result title={t("chat.desktopOnly")} />;
   return (
     <PrivateExpertBoundary>
       <Chat />
@@ -190,203 +196,201 @@ export default function MainLayout() {
   }, [isChatRoute]);
 
   return (
-    <ServiceRestartProvider>
-      <BackupOperationProvider>
+    <BackupOperationProvider>
+      <div
+        style={{
+          height: "100%",
+          boxSizing: "border-box",
+          /* iOS PWA landscape sides. Top is owned by Header (#664/#746),
+               bottom is handled per-surface. */
+          paddingLeft: "env(safe-area-inset-left, 0px)",
+          paddingRight: "env(safe-area-inset-right, 0px)",
+          display: "flex",
+          flexDirection: "row",
+          background: isChatRoute
+            ? "var(--fn-bg-elevated, #fff)"
+            : "var(--fn-bg-primary)",
+          transition: "background var(--fn-transition)",
+          overflow: "hidden",
+        }}
+      >
+        {/* Mobile overlay backdrop */}
+        {isMobile && !collapsed && (
+          <div
+            onClick={toggleCollapsed}
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(0, 0, 0, 0.40)",
+              zIndex: 99,
+            }}
+          />
+        )}
+
         <div
           style={{
-            height: "100%",
-            boxSizing: "border-box",
-            /* iOS PWA landscape sides. Top is owned by Header (#664/#746),
-               bottom is handled per-surface. */
-            paddingLeft: "env(safe-area-inset-left, 0px)",
-            paddingRight: "env(safe-area-inset-right, 0px)",
+            position: "relative",
+            flexShrink: 0,
+            alignSelf: "stretch",
             display: "flex",
-            flexDirection: "row",
-            background: isChatRoute
-              ? "var(--fn-bg-elevated, #fff)"
-              : "var(--fn-bg-primary)",
-            transition: "background var(--fn-transition)",
+            minHeight: 0,
+          }}
+        >
+          <Sidebar
+            selectedKey={selectedKey}
+            collapsed={collapsed}
+            onToggle={toggleCollapsed}
+            isMobile={isMobile}
+          />
+          {!isMobile && (
+            <RailEdgeControl
+              expanded={!collapsed}
+              onToggle={handleNavRailToggle}
+              side="end"
+            />
+          )}
+        </div>
+
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
             overflow: "hidden",
           }}
         >
-          {/* Mobile overlay backdrop */}
-          {isMobile && !collapsed && (
-            <div
-              onClick={toggleCollapsed}
-              style={{
-                position: "fixed",
-                inset: 0,
-                background: "rgba(0, 0, 0, 0.40)",
-                zIndex: 99,
-              }}
-            />
-          )}
-
           <div
             style={{
-              position: "relative",
-              flexShrink: 0,
-              alignSelf: "stretch",
               display: "flex",
-              minHeight: 0,
-            }}
-          >
-            <Sidebar
-              selectedKey={selectedKey}
-              collapsed={collapsed}
-              onToggle={toggleCollapsed}
-              isMobile={isMobile}
-            />
-            {!isMobile && (
-              <RailEdgeControl
-                expanded={!collapsed}
-                onToggle={handleNavRailToggle}
-                side="end"
-              />
-            )}
-          </div>
-
-          <div
-            style={{
               flex: 1,
-              minWidth: 0,
               minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
+              minWidth: 0,
               overflow: "hidden",
             }}
           >
+            {isConversationRoute && !isMinimalLayout && (
+              <div
+                id={CHAT_HISTORY_RAIL_ID}
+                style={{
+                  flexShrink: 0,
+                  display: isChatRoute ? "flex" : "none",
+                  alignSelf: "stretch",
+                  minHeight: 0,
+                  height: "100%",
+                  position: "relative",
+                }}
+              />
+            )}
+
+            {/* Right column: mobile header (if any) + page content */}
             <div
               style={{
-                display: "flex",
                 flex: 1,
-                minHeight: 0,
                 minWidth: 0,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
                 overflow: "hidden",
               }}
             >
-              {isConversationRoute && !isMinimalLayout && (
-                <div
-                  id={CHAT_HISTORY_RAIL_ID}
-                  style={{
-                    flexShrink: 0,
-                    display: isChatRoute ? "flex" : "none",
-                    alignSelf: "stretch",
-                    minHeight: 0,
-                    height: "100%",
-                    position: "relative",
-                  }}
-                />
-              )}
+              {isMobile &&
+                !(
+                  SELF_HEADER_PATHS.has(currentPath) ||
+                  [...SELF_HEADER_PATHS].some((p) =>
+                    currentPath.startsWith(p + "/"),
+                  )
+                ) && (
+                  <Header
+                    selectedKey={selectedKey}
+                    collapsed={collapsed}
+                    onToggle={toggleCollapsed}
+                    isMobile={isMobile}
+                  />
+                )}
 
-              {/* Right column: mobile header (if any) + page content */}
-              <div
+              <Layout
                 style={{
+                  background: "transparent",
                   flex: 1,
-                  minWidth: 0,
-                  minHeight: 0,
                   display: "flex",
                   flexDirection: "column",
                   overflow: "hidden",
+                  minWidth: 0,
+                  minHeight: 0,
                 }}
               >
-                {isMobile &&
-                  !(
-                    SELF_HEADER_PATHS.has(currentPath) ||
-                    [...SELF_HEADER_PATHS].some((p) =>
-                      currentPath.startsWith(p + "/"),
-                    )
-                  ) && (
-                    <Header
-                      selectedKey={selectedKey}
-                      collapsed={collapsed}
-                      onToggle={toggleCollapsed}
-                      isMobile={isMobile}
-                    />
-                  )}
-
-                <Layout
+                <Content
+                  className="page-container"
                   style={{
-                    background: "transparent",
+                    background: isChatRoute
+                      ? "var(--fn-bg-elevated, #fff)"
+                      : "var(--fn-bg-layout)",
+                    transition: "background var(--fn-transition)",
                     flex: 1,
+                    overflow: "hidden",
                     display: "flex",
                     flexDirection: "column",
-                    overflow: "hidden",
-                    minWidth: 0,
                     minHeight: 0,
                   }}
                 >
-                  <Content
-                    className="page-container"
-                    style={{
-                      background: isChatRoute
-                        ? "var(--fn-bg-elevated, #fff)"
-                        : "var(--fn-bg-layout)",
-                      transition: "background var(--fn-transition)",
-                      flex: 1,
-                      overflow: "hidden",
-                      display: "flex",
-                      flexDirection: "column",
-                      minHeight: 0,
-                    }}
-                  >
-                    <PwaUpdatePrompt />
-                    {user?.role === "admin" && <GroupExpertSyncBanner />}
-                    <ClientConfigUpdatePrompt />
-                    <PwaAutoPrompt />
+                  {user?.role === "admin" && <GroupExpertSyncBanner />}
+                  <ClientConfigUpdatePrompt />
+                  <PwaUpdatePrompt />
+                  <PwaAutoPrompt />
 
-                    {workbenchMounted && (
-                      <div
-                        style={{
-                          flex: 1,
-                          minHeight: 0,
-                          overflow: "hidden",
-                          display: onWorkbench ? "flex" : "none",
-                          flexDirection: "column",
-                        }}
-                      >
-                        <RequirePermission>
-                          <Suspense fallback={<PageLoading />}>
-                            <WorkbenchPage isVisible={onWorkbench} />
-                          </Suspense>
-                        </RequirePermission>
-                      </div>
-                    )}
-
-                    {/* Keep Routes mounted when visiting Workbench so leaving/re-entering
-                  does not remount every lazy page (lag + lost UI state). */}
+                  {workbenchMounted && (
                     <div
                       style={{
                         flex: 1,
                         minHeight: 0,
                         overflow: "hidden",
-                        display: onWorkbench ? "none" : "flex",
+                        display: onWorkbench ? "flex" : "none",
                         flexDirection: "column",
                       }}
                     >
-                      {isFullscreen ? (
-                        <div
-                          style={{
-                            flex: 1,
-                            minHeight: 0,
-                            overflow: "hidden",
-                            display: "flex",
-                            flexDirection: "column",
-                          }}
-                        >
-                          {routes}
-                        </div>
-                      ) : (
-                        <div className="page-content">{routes}</div>
-                      )}
+                      <RequirePermission>
+                        <Suspense fallback={<PageLoading />}>
+                          <WorkbenchPage isVisible={onWorkbench} />
+                        </Suspense>
+                      </RequirePermission>
                     </div>
-                  </Content>
-                </Layout>
-              </div>
+                  )}
+
+                  {/* Keep Routes mounted when visiting Workbench so leaving/re-entering
+                  does not remount every lazy page (lag + lost UI state). */}
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      overflow: "hidden",
+                      display: onWorkbench ? "none" : "flex",
+                      flexDirection: "column",
+                    }}
+                  >
+                    {isFullscreen ? (
+                      <div
+                        style={{
+                          flex: 1,
+                          minHeight: 0,
+                          overflow: "hidden",
+                          display: "flex",
+                          flexDirection: "column",
+                        }}
+                      >
+                        {routes}
+                      </div>
+                    ) : (
+                      <div className="page-content">{routes}</div>
+                    )}
+                  </div>
+                </Content>
+              </Layout>
             </div>
           </div>
         </div>
-      </BackupOperationProvider>
-    </ServiceRestartProvider>
+      </div>
+    </BackupOperationProvider>
   );
 }

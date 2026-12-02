@@ -35,10 +35,9 @@ export default function HistoryContinuation({
   const experts = agents.filter(
     (agent) =>
       !agent.history_only &&
-      !agent.bridge &&
       agent.kind !== "team" &&
       (agent.is_owner || agent.managed || agent.requires_private_instance) &&
-      (agent.requires_private_instance || isAgentChatReady(agent.state, agent)),
+      (agent.requires_private_instance || isAgentChatReady(agent.state)),
   );
   const candidate = recommendedAgentId ?? agentId;
   const target = experts.find((agent) => agent.agent_id === candidate);

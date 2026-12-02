@@ -3,11 +3,11 @@ import { readOidcCompleteParams, safeRedirect } from "./OidcComplete";
 
 describe("safeRedirect", () => {
   it.each([
-    ["//identity.example.com", "/chat"],
-    ["http://identity.example.com", "/chat"],
-    ["/chat://identity.example.com", "/chat"],
-    ["/chat\\identity.example.com", "/chat"],
-    ["chat", "/chat"],
+    ["//identity.example.com", "/"],
+    ["http://identity.example.com", "/"],
+    ["/chat://identity.example.com", "/"],
+    ["/chat\\identity.example.com", "/"],
+    ["chat", "/"],
     ["/agents", "/agents"],
   ])("allows only internal paths: %s", (redirect, expected) => {
     expect(safeRedirect(redirect)).toBe(expected);

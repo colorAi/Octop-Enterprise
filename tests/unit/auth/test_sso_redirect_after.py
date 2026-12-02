@@ -10,18 +10,18 @@ from octop.infra.auth.sso.redirect_after import sanitize_redirect_after
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        (None, "/chat"),
-        ("", "/chat"),
+        (None, "/"),
+        ("", "/"),
         ("/chat/thread-1", "/chat/thread-1"),
         ("/settings", "/settings"),
-        ("https://attacker.example", "/chat"),
-        ("//attacker.example", "/chat"),
-        ("/\\attacker.example", "/chat"),
-        ("/chat?next=https://attacker.example", "/chat"),
-        ("chat", "/chat"),
-        ("/\n/attacker.example", "/chat"),
-        ("/\r/attacker.example", "/chat"),
-        ("/\t/attacker.example", "/chat"),
+        ("https://attacker.example", "/"),
+        ("//attacker.example", "/"),
+        ("/\\attacker.example", "/"),
+        ("/chat?next=https://attacker.example", "/"),
+        ("chat", "/"),
+        ("/\n/attacker.example", "/"),
+        ("/\r/attacker.example", "/"),
+        ("/\t/attacker.example", "/"),
     ],
 )
 def test_sanitize_redirect_after_keeps_only_safe_internal_paths(

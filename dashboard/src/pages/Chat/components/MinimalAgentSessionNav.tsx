@@ -28,7 +28,6 @@ import {
   type SessionWorkStatus,
 } from "../utils/sessionWorkStatus";
 import SharedExpertHint from "./SharedExpertHint";
-import RemoteExpertHint from "./RemoteExpertHint";
 import SessionWorkStatusIcon from "./SessionWorkStatusIcon";
 import TeamChatBadge from "./TeamChatBadge";
 import styles from "../index.module.less";
@@ -560,7 +559,6 @@ export default function MinimalAgentSessionNav({
                   </span>
                   <TeamChatBadge agent={agent} />
                   <SharedExpertHint agent={agent} />
-                  <RemoteExpertHint agent={agent} />
                 </span>
                 <AgentUnreadBadge count={agent.unread_count ?? 0} />
               </button>

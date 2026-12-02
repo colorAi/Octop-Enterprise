@@ -49,22 +49,16 @@ describe("company devices", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("creates a bounded pairing code and explains automatic desktop connection", async () => {
-    const code = "octop-pair.single-use-secret";
-    api.pair.mockResolvedValue({
-      code,
-      expires_at: Math.floor(Date.now() / 1000) + 120,
-      credential_expires_at: device.expires_at,
-    });
+  it("shows automatic desktop connection guidance and device management", async () => {
     render(<DevicesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "生成配对码" }));
-    await waitFor(() =>
-      expect(screen.getByLabelText("一次性配对码")).toHaveValue(code),
-    );
     expect(
-      screen.getByText(/员工客户端登录后自动连接本机工具/),
+      await screen.findByText(/员工客户端登录后自动连接本机工具/),
     ).toBeInTheDocument();
-    expect(localStorage.getItem("octop-device-credential")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "撤销设备" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "生成配对码" })).toBeNull();
+    expect(api.pair).not.toHaveBeenCalled();
   });
 
   it("reports a timeout without claiming cancellation succeeded", async () => {

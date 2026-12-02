@@ -6,6 +6,8 @@ import { compareSequence } from "./hooks/messagingState";
 
 export function communicationErrorText(error: unknown, t: TFunction): string {
   const value = communicationError(error);
+  if (value.code === "personal_expert_desktop_only")
+    return t("chat.desktopOnly");
   const key: Record<string, string> = {
     USER_DISABLED: "account_disabled",
     PERMISSION_DENIED: "forbidden",

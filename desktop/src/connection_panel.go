@@ -71,6 +71,7 @@ func (a *App) installConnectionPanel(open bool) {
 			return
 		}
 		a.workspaceNonce = hex.EncodeToString(nonce[:])
+		go a.watchDesktopSchedules(a.workspaceNonce, a.companyURL)
 	}
 	data, _ := json.Marshal(map[string]any{"address": a.companyPageOriginLocked(), "nonce": a.workspaceNonce})
 	a.companyMu.Unlock()

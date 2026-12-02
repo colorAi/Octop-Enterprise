@@ -12,14 +12,6 @@ vi.mock("../../../../api/modules/skillPackages", () => ({
   },
 }));
 
-vi.mock("../../../../context/AgentContext", () => ({
-  useAgent: () => ({ agents: [{ agent_id: "a1", config: {} }] }),
-}));
-
-vi.mock("../../../Experts/components/agentBackendForm", () => ({
-  supportsHostSkillPackagesFromConfig: () => true,
-}));
-
 vi.mock("../../../../utils/showApiToast", () => ({ showApiError: vi.fn() }));
 
 vi.mock("@/utils/antdMessage", () => ({

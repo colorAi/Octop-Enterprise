@@ -115,7 +115,6 @@ def _save_configfile_overrides(host: str | None, port: int | None) -> None:
     silently flipped a PostgreSQL instance back to greenfield SQLite).
     """
     paths = PathLayout.from_env()
-    paths.ensure_root()
     cfg_path = paths.config
     try:
         data = read_json_object(cfg_path)
@@ -186,10 +185,36 @@ def run(
     cli_host, cli_port = host, port
     try:
         host, port = resolve_bind(host, port)
+        if ssl or cli_host is not None or cli_port is not None:
+            from octop.config import load_config
+            from octop.infra.db.factory import (
+                assert_postgresql_control_plane,
+                open_database,
+                should_defer_control_plane_db,
+            )
+            from octop.infra.db.installation import claim_home, inspect_database
+            from octop.infra.utils.env_file import apply_env_file, env_file_path
+
+            paths = PathLayout.from_env()
+            apply_env_file(env_file_path(paths.root))
+            cfg = load_config(paths.config, write_defaults=False)
+            if not should_defer_control_plane_db(cfg, paths):
+                assert_postgresql_control_plane(cfg.database)
+                if cfg.database.is_postgresql:
+                    db = open_database(cfg, paths)
+                    try:
+                        with db.connect() as conn:
+                            inspect_database(conn, paths.root)
+                    finally:
+                        db.close()
+            if ssl and (cfg.database.is_postgresql or should_defer_control_plane_db(cfg, paths)):
+                claim_home(paths.root)
         if role == "monolith" and (cli_host is not None or cli_port is not None):
             _save_configfile_overrides(cli_host, cli_port)
     except OctopError as exc:
         fail_octop(exc)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     certfile, keyfile = _maybe_generate_self_signed(ssl, ssl_certfile, ssl_keyfile)
     _run_uvicorn(
         host=host,

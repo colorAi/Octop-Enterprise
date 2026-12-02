@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -70,7 +69,7 @@ class ProviderTestBody(BaseModel):
 
 
 class DatabaseSetupBody(BaseModel):
-    driver: str = Field(description="sqlite | postgresql")
+    driver: str = Field(description="Use postgresql for the enterprise server.")
     sqlite_path: str | None = None
     host: str | None = None
     port: int = 5432
@@ -234,7 +233,7 @@ async def validate_wizard_token(
 @router.get("/setup/status", summary="Setup wizard status")
 async def status(server: Any = Depends(get_server)) -> dict[str, Any]:
     """Whether initial admin creation is still required and wizard password file state."""
-    wizard_path = str(Path.home() / _wizard.WIZARD_FILE_NAME)
+    wizard_path = str(server.paths.root / _wizard.WIZARD_FILE_NAME)
     password_required = _setup_password_required(server)
     um = server.user_manager
     setup_required = um is None or um.count() == 0
@@ -245,7 +244,7 @@ async def status(server: Any = Depends(get_server)) -> dict[str, Any]:
         "setup_required": setup_required,
         "wizard_password_required": password_required,
         "wizard_password_exists": (
-            password_required and _wizard.read_password(Path.home()) is not None
+            password_required and _wizard.read_password(server.paths.root) is not None
         ),
         "wizard_password_path": wizard_path if password_required else None,
         "database_driver": database_driver,
@@ -260,6 +259,10 @@ async def test_database(
 ) -> dict[str, Any]:
     """Validate DSN/settings with a short-lived pool (does not replace the process pool)."""
     _enforce_wizard_open(server)
+    from octop.infra.db.factory import (
+        POSTGRESQL_REQUIRED_MESSAGE,
+        allow_sqlite_control_plane,
+    )
     from octop.infra.db.probe import probe_database
     from octop.infra.db.rebind import database_config_from_payload
 
@@ -267,6 +270,16 @@ async def test_database(
         db_cfg = database_config_from_payload(body.as_payload())
     except ValueError as exc:
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc)) from exc
+    if (
+        db_cfg.is_sqlite
+        and not getattr(server, "_allow_sqlite", False)
+        and not allow_sqlite_control_plane()
+    ):
+        raise OctopError(
+            ErrorCode.SLASH_BAD_ARGS,
+            POSTGRESQL_REQUIRED_MESSAGE,
+            details={"reason": "postgresql_required"},
+        )
     probe_database(db_cfg, server.paths)
     return {"ok": True, "driver": db_cfg.driver}
 
@@ -282,6 +295,10 @@ async def apply_database(
     (e.g. changing engine mid-wizard), swaps via rebind.
     """
     _enforce_wizard_open(server)
+    from octop.infra.db.factory import (
+        POSTGRESQL_REQUIRED_MESSAGE,
+        allow_sqlite_control_plane,
+    )
     from octop.infra.db.probe import probe_database
     from octop.infra.db.rebind import (
         assert_control_plane_database_empty,
@@ -294,6 +311,16 @@ async def apply_database(
         db_cfg = database_config_from_payload(body.as_payload())
     except ValueError as exc:
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc)) from exc
+    if (
+        db_cfg.is_sqlite
+        and not getattr(server, "_allow_sqlite", False)
+        and not allow_sqlite_control_plane()
+    ):
+        raise OctopError(
+            ErrorCode.SLASH_BAD_ARGS,
+            POSTGRESQL_REQUIRED_MESSAGE,
+            details={"reason": "postgresql_required"},
+        )
     probe_database(db_cfg, server.paths)
     assert_control_plane_database_empty(db_cfg, server.paths)
     persist_database_config(server.paths.config, db_cfg)
@@ -333,7 +360,7 @@ async def verify_password(
         server.wizard_tokens.record_attempt(client_ip)
     except RateLimited:
         raise OctopError(ErrorCode.SETUP_RATE_LIMITED, "too many attempts") from None
-    expected = _wizard.read_password(Path.home())
+    expected = _wizard.read_password(server.paths.root)
     if expected is None or body.password != expected:
         raise OctopError(ErrorCode.SETUP_PASSWORD_WRONG, "wrong password")
     token, ttl = server.wizard_tokens.issue()

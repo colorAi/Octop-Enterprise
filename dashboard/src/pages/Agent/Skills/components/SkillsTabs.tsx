@@ -43,17 +43,20 @@ export default function SkillsTabs({ agentId }: SkillsTabsProps) {
   const currentUser = useCurrentUser();
   // Hide the skill-packages tab for users without the `skill_packages` permission.
   const canSkillPackages = userCanAny(currentUser, PERM.skillPackages);
-  const remoteAgent = Boolean(agentId?.startsWith("bridge:"));
+  const canSkillHub = Boolean(currentUser?.public_skillhub_enabled);
   const [activeTab, setActiveTab] = useState<SkillsTab>("custom");
   const tabs = useMemo(
     () =>
-      SKILL_TABS.filter(
-        (tab) => tab.key !== "packages" || (canSkillPackages && !remoteAgent),
-      ),
-    [canSkillPackages, remoteAgent],
+      SKILL_TABS.filter((tab) => {
+        if (tab.key === "skillhub") return canSkillHub;
+        if (tab.key === "packages") return canSkillPackages;
+        return true;
+      }),
+    [canSkillHub, canSkillPackages],
   );
   const resolvedTab =
-    activeTab === "packages" && (!canSkillPackages || remoteAgent)
+    (activeTab === "packages" && !canSkillPackages) ||
+    (activeTab === "skillhub" && !canSkillHub)
       ? "custom"
       : activeTab;
   const onInstalledTab =

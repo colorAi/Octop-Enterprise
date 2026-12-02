@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 from octop.config import DatabaseConfig, OctopConfig, load_config, parse_database_config
 from octop.infra.db.factory import open_database
+from octop.infra.db.installation import inspect_database
 from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import PostgresPool
 from octop.infra.db.services import build_shared_services
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.paths import PathLayout
@@ -86,9 +88,20 @@ def assert_control_plane_database_empty(db_config: DatabaseConfig, paths: PathLa
     cfg = OctopConfig(database=db_config, database_in_file=True)
     db = open_database(cfg, paths)
     try:
-        run_migrations(db)
         with db.connect() as conn:
-            n = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+            if isinstance(db, PostgresPool):
+                try:
+                    installed = inspect_database(conn, paths.root)
+                except ValueError as exc:
+                    raise OctopError(ErrorCode.INSTALLATION_MISMATCH, str(exc), status=409) from exc
+                if installed is None:
+                    return
+                has_users = conn.execute("SELECT to_regclass('users')").fetchone()[0]
+            else:
+                has_users = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
+                ).fetchone()
+            n = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]) if has_users else 0
     finally:
         db.close()
     if n != 0:

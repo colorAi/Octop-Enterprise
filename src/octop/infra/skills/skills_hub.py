@@ -84,6 +84,17 @@ def _url_matches_prefix(url: str, prefix: str) -> bool:
     )
 
 
+def is_clawhub_skill_url(url: str) -> bool:
+    """Return True when *url* points at the public ClawHub registry."""
+    trimmed = url.strip()
+    if not trimmed:
+        return False
+    if _url_matches_prefix(trimmed, "https://clawhub.ai/"):
+        return True
+    host = (urlparse(trimmed).hostname or "").lower()
+    return host == "clawhub.ai" or host.endswith(".clawhub.ai")
+
+
 def is_supported_skill_url(url: str) -> bool:
     trimmed = url.strip()
     return any(_url_matches_prefix(trimmed, prefix) for prefix in supported_skill_url_prefixes())

@@ -12,6 +12,63 @@ afterEach(() => {
 });
 
 describe("history failures", () => {
+  it("keeps tool explanations, empty receipts and the interrupted text on refresh", async () => {
+    vi.spyOn(octopThreadsApi, "history").mockResolvedValue({
+      thread_id: thread,
+      messages: [
+        { id: "t_user", role: "user", content: "Draw" },
+        {
+          id: "a",
+          role: "assistant",
+          content: [
+            { type: "text", text: "I can use SVG" },
+            { type: "tool_use", id: "c1", name: "execute", input: {} },
+            { type: "tool_use", id: "c2", name: "ls", input: {} },
+          ],
+        },
+        {
+          id: "r",
+          role: "tool",
+          content: [
+            { type: "tool_result", id: "c1", name: "execute", output: "" },
+          ],
+        },
+      ],
+      local_stopped_turns: [
+        {
+          task_id: "t",
+          after_message_id: "r",
+          content: [{ type: "text", text: "Here is the first line" }],
+        },
+      ],
+    });
+    const { result } = renderHook(() => useChat(thread, "agent"));
+    await act(async () => {
+      await result.current.refreshHistory();
+    });
+    await act(async () => {
+      await result.current.refreshHistory();
+    });
+    const messages = result.current.messages;
+    expect(
+      messages
+        .filter((m) => !m.toolData && m.role === "assistant")
+        .map((m) => m.content),
+    ).toEqual(["I can use SVG", "Here is the first line"]);
+    expect(
+      messages
+        .filter((m) => m.toolData)
+        .map((m) => [m.toolData!.callId, m.toolData!.output]),
+    ).toEqual([
+      ["c1", ""],
+      ["c2", undefined],
+    ]);
+    expect(messages.filter((m) => m.localStoppedTaskId === "t")).toHaveLength(
+      1,
+    );
+    expect(messages.at(-1)?.role).toBe("system");
+  });
+
   it("discards an older refresh from another hook after a newer read finishes", async () => {
     chatStore.setHistoryPage(
       thread,

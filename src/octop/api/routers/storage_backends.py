@@ -10,10 +10,27 @@ from pydantic import BaseModel
 
 from octop.api.common.content_disposition import content_disposition
 from octop.api.deps import current_user, get_server, require_permission
-from octop.infra.backend.adapter import row_to_backend_spec, storage_spec_previewable
+from octop.infra.backend.adapter import (
+    enterprise_storage_kind,
+    row_to_backend_spec,
+    storage_spec_previewable,
+)
+from octop.infra.backend.isolation import isolation_enabled
 from octop.infra.errors import ErrorCode, OctopError
 
 admin_router = APIRouter()
+
+
+def _stored_backend(server: Any, backend_id: int) -> Any:
+    row = server.services.storage_backend_repo.get(backend_id)
+    if row is None or (isolation_enabled(server.config) and not enterprise_storage_kind(row.kind)):
+        raise OctopError.localized(ErrorCode.NOT_FOUND)
+    return row
+
+
+def _check_kind(server: Any, kind: str) -> None:
+    if isolation_enabled(server.config) and not enterprise_storage_kind(kind):
+        raise OctopError.localized(ErrorCode.STORAGE_BACKEND_KIND_UNSUPPORTED)
 
 
 def _ensure_opensandbox_sdk(kind: str) -> None:
@@ -90,12 +107,19 @@ def _row_to_dict(r: Any) -> dict[str, Any]:
     }
 
 
+def _visible_backends(server: Any) -> list[dict[str, Any]]:
+    rows = server.services.storage_backend_repo.list_all()
+    if isolation_enabled(server.config):
+        rows = [row for row in rows if enterprise_storage_kind(row.kind)]
+    return [_row_to_dict(row) for row in rows]
+
+
 @admin_router.get("")
 async def list_storage_backends(
     _: Any = Depends(require_permission("storage_backends")),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
-    return [_row_to_dict(r) for r in server.services.storage_backend_repo.list_all()]
+    return _visible_backends(server)
 
 
 @admin_router.post("", status_code=201)
@@ -104,12 +128,14 @@ async def create_storage_backend(
     _: Any = Depends(require_permission("storage_backends")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
+    kind = body.kind.strip().lower()
+    _check_kind(server, kind)
     if server.services.storage_backend_repo.get_by_name(body.name) is not None:
         raise OctopError(ErrorCode.STORAGE_BACKEND_NAME_TAKEN, f"name {body.name!r} already exists")
-    _ensure_opensandbox_sdk((body.kind or "").lower())
+    _ensure_opensandbox_sdk(kind)
     bid = server.services.storage_backend_repo.create(
         name=body.name,
-        kind=body.kind,
+        kind=kind,
         endpoint=body.endpoint,
         access_key=body.access_key,
         secret_key=body.secret_key,
@@ -128,10 +154,9 @@ async def patch_storage_backend(
     _: Any = Depends(require_permission("storage_backends")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
-    next_kind = (body.kind or row.kind or "").lower()
+    row = _stored_backend(server, backend_id)
+    next_kind = (row.kind if body.kind is None else body.kind).strip().lower()
+    _check_kind(server, next_kind)
     if body.enabled is True:
         _ensure_opensandbox_sdk(next_kind)
 
@@ -166,7 +191,7 @@ async def patch_storage_backend(
     server.services.storage_backend_repo.update(
         backend_id,
         name=new_name,
-        kind=body.kind,
+        kind=next_kind if body.kind is not None else None,
         endpoint=body.endpoint,
         access_key=body.access_key,
         secret_key=body.secret_key,
@@ -188,9 +213,7 @@ async def delete_storage_backend(
     _: Any = Depends(require_permission("storage_backends")),
     server: Any = Depends(get_server),
 ) -> None:
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+    row = _stored_backend(server, backend_id)
     assert server.app_runtime is not None
     refs = server.app_runtime.agent_registry.find_agents_using_storage_backend(row.name)
     if refs:
@@ -216,9 +239,8 @@ async def probe_storage_backend_config(
 
     base = None
     if body.backend_id is not None:
-        base = server.services.storage_backend_repo.get(body.backend_id)
-        if base is None:
-            raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+        base = _stored_backend(server, body.backend_id)
+    _check_kind(server, body.kind or (base.kind if base else ""))
     row = row_for_probe(
         kind=body.kind,
         endpoint=body.endpoint,
@@ -259,9 +281,7 @@ async def list_storage_backend_tree(
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     """Single-level directory listing for a configured storage backend."""
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+    row = _stored_backend(server, backend_id)
     from octop.infra.backend.browse import (
         StorageBrowseError,
     )
@@ -283,9 +303,7 @@ async def read_storage_backend_file(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Read a UTF-8 text file for the storage browse preview pane."""
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+    row = _stored_backend(server, backend_id)
     from octop.infra.backend.browse import StorageBrowseError, read_storage_backend_text
 
     try:
@@ -306,9 +324,7 @@ async def download_storage_backend_file(
     server: Any = Depends(get_server),
 ) -> Response:
     """Return file bytes for media / document preview and download."""
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+    row = _stored_backend(server, backend_id)
     from octop.infra.backend.browse import (
         StorageBrowseError,
     )
@@ -336,10 +352,8 @@ async def close_storage_backend_browse(
     _: Any = Depends(require_permission("storage_backends")),
     server: Any = Depends(get_server),
 ) -> None:
-    """Release the cached browse backend (Docker container + temp dir)."""
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+    """Release the cached browse session for this connection."""
+    _stored_backend(server, backend_id)
     from octop.infra.backend.browse import release_browse_session
 
     await release_browse_session(backend_id)
@@ -352,9 +366,7 @@ async def test_storage_backend(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Best-effort connectivity / configuration probe for one backend."""
-    row = server.services.storage_backend_repo.get(backend_id)
-    if row is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "storage backend not found")
+    row = _stored_backend(server, backend_id)
     from octop.infra.backend.probe import probe_storage_backend
 
     return probe_storage_backend(row)
@@ -369,4 +381,4 @@ async def list_storage_backends_for_user(
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     """Read-only storage backend list for regular users (secrets masked)."""
-    return [_row_to_dict(r) for r in server.services.storage_backend_repo.list_all()]
+    return _visible_backends(server)

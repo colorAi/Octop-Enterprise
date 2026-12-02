@@ -16,7 +16,6 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
     "user": (".commands.user", "user", "User management commands (admin only)."),
     "agent": (".commands.agent", "agent", "Agent lifecycle commands."),
     "chats": (".commands.chats", "chats", "Chat REPL and session management."),
-    "channel": (".commands.channel", "channel", "Channel management commands."),
     "cron": (".commands.cron", "cron", "Cron job management commands."),
     "execution": (".commands.execution", "execution", "共享执行状态与停止证明管理。"),
     "provider": (".commands.provider", "provider", "Provider management (admin write)."),
@@ -30,13 +29,7 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
     ),
     "version": (".commands.version", "version", "Show the installed octop version."),
     "completion": (".commands.completion", "completion", "Shell completion utilities."),
-    "update": (
-        ".commands.update",
-        "update",
-        "Disabled for Octop Enterprise; use manual source upgrades.",
-    ),
     "clean": (".commands.clean", "clean", "Remove CLI state or wipe all of ~/.octop."),
     "backup": (".commands.backup", "backup", "Export and restore Octop backups."),
-    "acp": (".commands.acp", "acp_cmd", "Run Octop agent as ACP server (stdio)."),
     "plugin": (".commands.plugin", "plugin", "Install and manage plugins."),
 }

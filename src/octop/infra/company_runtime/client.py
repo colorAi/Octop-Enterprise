@@ -4,21 +4,33 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import ssl
-from collections.abc import AsyncIterator, Sequence
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
 from langchain_core.exceptions import ContextOverflowError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessageChunk, messages_from_dict, messages_to_dict
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessageChunk,
+    HumanMessage,
+    messages_from_dict,
+    messages_to_dict,
+)
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.checkpoint.base import WRITES_IDX_MAP, BaseCheckpointSaver, CheckpointTuple
 from pydantic import ConfigDict, Field
 
-from octop.infra.company_runtime import MODEL_STREAM_READ_TIMEOUT_SECONDS
+from octop.infra.company_runtime import (
+    MODEL_RESUME_WINDOW_SECONDS,
+    MODEL_STREAM_READ_TIMEOUT_SECONDS,
+)
 from octop.infra.company_runtime.model_context import calibrated_prompt_tokens
 
 
@@ -32,6 +44,10 @@ class CompanyModelError(RuntimeError):
     def __init__(self, reason: str, *, retryable: bool = False) -> None:
         super().__init__(reason)
         self.retryable = retryable
+
+
+class _RetryContinuationSegment(Exception):
+    """Internal signal to retry only an un-emitted continuation segment."""
 
 
 class CompanyClient:
@@ -54,12 +70,14 @@ class CompanyClient:
             tls_context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         except ImportError:
             tls_context = ssl.create_default_context()
+        self.resumable_models = False
+        self.desktop_mcp = False
         self.http = httpx.AsyncClient(
             base_url=base.rstrip("/") + "/api/company-runtime/",
             headers={"X-Octop-Device-Credential": credential},
             timeout=httpx.Timeout(120, connect=10),
             follow_redirects=False,
-            trust_env=False,
+            trust_env=True,
             transport=transport,
             verify=tls_context,
         )
@@ -94,6 +112,40 @@ class CompanyClient:
         response.raise_for_status()
         return response.json()
 
+    async def read_task_step(self, path: str, body: dict[str, Any] | None = None) -> Any:
+        if self.resumable_models:
+            return await self.reconnect_request(path, body)
+        return await self.request(path, body)
+
+    async def reconnect_request(self, path: str, body: dict[str, Any] | None = None) -> Any:
+        """Retry only a read or an invocation protected by a server-side operation key."""
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + MODEL_RESUME_WINDOW_SECONDS
+        delay = 0.25
+        while True:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    return await self.request(path, body)
+            except TimeoutError as exc:
+                raise CompanyServiceError("company_connection_interrupted", 503) from exc
+            except CompanyServiceError as exc:
+                if str(exc) == "company_mcp_result_unknown":
+                    raise
+                if str(exc) != "company_mcp_operation_pending" and exc.status not in {
+                    408,
+                    429,
+                    502,
+                    503,
+                    504,
+                }:
+                    raise
+            except httpx.TransportError:
+                pass
+            if clock() >= deadline:
+                raise CompanyServiceError("company_connection_interrupted", 503)
+            await asyncio.sleep(min(delay, deadline - clock()))
+            delay = min(5, delay * 2)
+
     async def close(self) -> None:
         await self.http.aclose()
 
@@ -103,6 +155,10 @@ class CompanyChatModel(BaseChatModel):
     client: Any = Field(exclude=True)
     task_id: str
     model_ref: str
+    allow_truncation_continuation: bool = False
+    max_truncation_continuations: int = 3
+    continuation_retry_attempts: int = 3
+    continuation_retry_delay: float = 0.5
 
     @property
     def _llm_type(self) -> str:
@@ -114,76 +170,196 @@ class CompanyChatModel(BaseChatModel):
     def bind_tools(self, tools: Sequence[Any], *, tool_choice: Any = None, **kwargs: Any) -> Any:
         return self.bind(tools=[convert_to_openai_tool(tool) for tool in tools])
 
+    async def _model_values(self, body: dict[str, Any]) -> AsyncGenerator[dict[str, Any], None]:
+        path = f"tasks/{self.task_id}/model"
+        timeout = httpx.Timeout(MODEL_STREAM_READ_TIMEOUT_SECONDS, connect=10)
+        if not getattr(self.client, "resumable_models", False):
+            async with self.client.http.stream(
+                "POST", path, json=body, timeout=timeout
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if line:
+                        yield json.loads(line)
+            return
+
+        stream_id = uuid.uuid4().hex
+        after = 0
+        clock = asyncio.get_running_loop().time
+        deadline: float | None = None
+        delay = 0.25
+        while True:
+            try:
+                async with (
+                    asyncio.timeout_at(deadline) as retry_window,
+                    self.client.http.stream(
+                        "POST",
+                        path,
+                        json={**body, "stream_id": stream_id, "after": after},
+                        timeout=timeout,
+                    ) as response,
+                ):
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        frame = json.loads(line)
+                        if frame.get("seq") != after + 1:
+                            raise CompanyModelError("company_model_invalid_cursor")
+                        if frame.get("done") is True:
+                            return
+                        if not isinstance(frame.get("chunk"), dict):
+                            raise CompanyModelError("company_model_invalid_frame")
+                        after += 1
+                        deadline = None
+                        retry_window.reschedule(None)
+                        delay = 0.25
+                        yield frame["chunk"]
+            except TimeoutError as exc:
+                raise CompanyModelError("company_model_stream_interrupted") from exc
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in {408, 429, 500, 502, 503, 504}:
+                    raise CompanyModelError(
+                        f"company_model_http_{exc.response.status_code}"
+                    ) from exc
+            except (httpx.TransportError, json.JSONDecodeError):
+                pass  # A partial line or a closed socket is recovered from the last full frame.
+            if deadline is None:
+                deadline = clock() + MODEL_RESUME_WINDOW_SECONDS
+            if clock() >= deadline:
+                raise CompanyModelError("company_model_stream_interrupted")
+            await asyncio.sleep(min(delay, deadline - clock()))
+            delay = min(delay * 2, 5)
+
     async def _astream(
         self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any
     ) -> AsyncIterator[ChatGenerationChunk]:
         limit = (self.profile or {}).get("max_input_tokens", 128_000)
-        calibrated = calibrated_prompt_tokens(messages, kwargs.get("tools", []))
-        if calibrated is not None and calibrated >= int(limit * 0.85):
-            # The outer compaction middleware archives/summarizes and performs
-            # one smaller retry. No provider request or tool has run here.
-            raise ContextOverflowError("company_model_context_pressure")
-        body = {
-            "model": self.model_ref,
-            "messages": messages_to_dict(messages),
-            "tools": kwargs.get("tools", []),
-        }
-        received = False
-        generated = False
-        finish_reason = None
-        input_tokens = 0
-        try:
-            async with self.client.http.stream(
-                "POST",
-                f"tasks/{self.task_id}/model",
-                json=body,
-                timeout=httpx.Timeout(MODEL_STREAM_READ_TIMEOUT_SECONDS, connect=10),
-            ) as response:
-                response.raise_for_status()
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    import json
-
-                    value = json.loads(line)
-                    if "error" in value:
-                        if value["error"] == "company_model_context_overflow" and not received:
-                            raise ContextOverflowError("company_model_context_overflow")
-                        raise CompanyModelError(
-                            value["error"], retryable=bool(value.get("retryable")) and not received
+        current_messages = list(messages)
+        accumulated_text = ""
+        any_emitted = False
+        for continuation in range(self.max_truncation_continuations + 1):
+            calibrated = calibrated_prompt_tokens(current_messages, kwargs.get("tools", []))
+            if calibrated is not None and calibrated >= int(limit * 0.85):
+                if continuation == 0 and not any_emitted:
+                    raise ContextOverflowError("company_model_context_pressure")
+                raise CompanyModelError("company_model_output_truncated", retryable=False)
+            body = {
+                "model": self.model_ref,
+                "messages": messages_to_dict(current_messages),
+                "tools": kwargs.get("tools", []),
+            }
+            max_segment_attempts = self.continuation_retry_attempts + 1 if continuation > 0 else 1
+            generated = False
+            saw_tool_calls = False
+            finish_reason = None
+            input_tokens = 0
+            turn_text = ""
+            for seg_attempt in range(max_segment_attempts):
+                segment_received = False
+                generated = False
+                saw_tool_calls = False
+                finish_reason = None
+                input_tokens = 0
+                turn_text = ""
+                try:
+                    async with aclosing(self._model_values(body)) as values:
+                        async for value in values:
+                            if "error" in value:
+                                if (
+                                    value["error"] == "company_model_context_overflow"
+                                    and not any_emitted
+                                    and not segment_received
+                                ):
+                                    raise ContextOverflowError("company_model_context_overflow")
+                                seg_retryable = (
+                                    bool(value.get("retryable")) and not segment_received
+                                )
+                                if (
+                                    continuation > 0
+                                    and seg_retryable
+                                    and seg_attempt + 1 < max_segment_attempts
+                                ):
+                                    raise _RetryContinuationSegment(str(value["error"]))
+                                raise CompanyModelError(
+                                    value["error"],
+                                    retryable=seg_retryable and not any_emitted,
+                                )
+                            segment_received = True
+                            any_emitted = True
+                            message = cast(BaseMessageChunk, messages_from_dict([value])[0])
+                            tool_chunks = getattr(message, "tool_call_chunks", None)
+                            if tool_chunks:
+                                saw_tool_calls = True
+                            generated = generated or bool(message.content) or bool(tool_chunks)
+                            if isinstance(message.content, str) and message.content:
+                                turn_text += message.content
+                            finish_reason = (
+                                message.response_metadata.get("finish_reason") or finish_reason
+                            )
+                            input_tokens = (getattr(message, "usage_metadata", None) or {}).get(
+                                "input_tokens", input_tokens
+                            )
+                            yield ChatGenerationChunk(message=message)
+                    break
+                except _RetryContinuationSegment:
+                    await asyncio.sleep(min(5.0, self.continuation_retry_delay * (2**seg_attempt)))
+                    continue
+                except httpx.HTTPStatusError as exc:
+                    status = exc.response.status_code
+                    seg_retryable = not segment_received and (status in {408, 429} or status >= 500)
+                    if (
+                        continuation > 0
+                        and seg_retryable
+                        and seg_attempt + 1 < max_segment_attempts
+                    ):
+                        await asyncio.sleep(
+                            min(5.0, self.continuation_retry_delay * (2**seg_attempt))
                         )
-                    received = True
-                    message = cast(BaseMessageChunk, messages_from_dict([value])[0])
-                    generated = (
-                        generated
-                        or bool(message.content)
-                        or bool(getattr(message, "tool_call_chunks", None))
-                    )
-                    finish_reason = message.response_metadata.get("finish_reason") or finish_reason
-                    input_tokens = (getattr(message, "usage_metadata", None) or {}).get(
-                        "input_tokens", input_tokens
-                    )
-                    yield ChatGenerationChunk(message=message)
-            if finish_reason in {"length", "max_tokens"}:
-                if not generated and input_tokens >= int(limit * 0.85):
-                    # Reasoning-only output may exhaust the remaining context
-                    # without an HTTP error. Do not accept it as task completion.
+                        continue
+                    raise CompanyModelError(
+                        f"company_model_http_{status}",
+                        retryable=seg_retryable and not any_emitted,
+                    ) from exc
+                except httpx.TransportError as exc:
+                    seg_retryable = not segment_received
+                    if (
+                        continuation > 0
+                        and seg_retryable
+                        and seg_attempt + 1 < max_segment_attempts
+                    ):
+                        await asyncio.sleep(
+                            min(5.0, self.continuation_retry_delay * (2**seg_attempt))
+                        )
+                        continue
+                    raise CompanyModelError(
+                        "company_model_timeout"
+                        if isinstance(exc, httpx.TimeoutException)
+                        else "company_model_connection_lost",
+                        retryable=seg_retryable and not any_emitted,
+                    ) from exc
+
+            if finish_reason not in {"length", "max_tokens"}:
+                return
+            if not generated and input_tokens >= int(limit * 0.85):
+                if continuation == 0:
                     raise ContextOverflowError("company_model_context_exhausted")
-                # Partial text/tool arguments cannot safely be replayed silently.
-                raise CompanyModelError("company_model_output_truncated")
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            raise CompanyModelError(
-                f"company_model_http_{status}",
-                retryable=not received and (status in {408, 429} or status >= 500),
-            ) from exc
-        except httpx.TransportError as exc:
-            raise CompanyModelError(
-                "company_model_timeout"
-                if isinstance(exc, httpx.TimeoutException)
-                else "company_model_connection_lost",
-                retryable=not received,
-            ) from exc
+                raise CompanyModelError("company_model_output_truncated", retryable=False)
+            if (
+                not self.allow_truncation_continuation
+                or saw_tool_calls
+                or not turn_text
+                or continuation >= self.max_truncation_continuations
+            ):
+                raise CompanyModelError("company_model_output_truncated", retryable=False)
+            accumulated_text += turn_text
+            current_messages = [
+                *list(messages),
+                AIMessage(content=accumulated_text),
+                HumanMessage(
+                    content="Continue seamlessly from the exact cut-off point without repeating prior text."
+                ),
+            ]
 
     async def _agenerate(
         self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any
@@ -228,7 +404,7 @@ class RemoteCheckpointSaver(BaseCheckpointSaver[int]):
         }
 
     async def aget_tuple(self, config: Any) -> Any:
-        value = await self.client.request(
+        value = await self.client.read_task_step(
             f"tasks/{self.task_id}/checkpoint/get", self.scope(config)
         )
         if value is None:

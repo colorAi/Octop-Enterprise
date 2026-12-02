@@ -22,6 +22,7 @@ from octop.infra.db.repos._base import (
     now_ts,
     partial_updates,
 )
+from octop.infra.db.repos.desktop_cron import DESKTOP_RUN_WINDOW, DesktopCronRepo
 
 __all__ = [
     "DEFAULT_CRON_TASK_TYPE",
@@ -81,9 +82,13 @@ class CronJobRow:
     last_error: str | None
     created_at: int
     updated_at: int
+    desktop_project_id: str | None = None
 
     @classmethod
     def from_row(cls, r: DbRow) -> CronJobRow:
+        status = r["last_status"]
+        if status == "waiting_device" and (r["last_run_at"] or 0) + DESKTOP_RUN_WINDOW <= now_ts():
+            status = "expired"
         return cls(
             id=r["id"],
             cron_id=r["cron_id"],
@@ -99,10 +104,11 @@ class CronJobRow:
             task_type=normalize_cron_task_type(str(r["task_type"])),
             mcp_servers=_decode_mcp_servers(r["mcp_servers"]),
             last_run_at=r["last_run_at"],
-            last_status=r["last_status"],
+            last_status=status,
             last_error=r["last_error"],
             created_at=r["created_at"],
             updated_at=r["updated_at"],
+            desktop_project_id=_optional_str(r, "desktop_project_id"),
         )
 
     def to_public_dict(self, *, include_agent: bool = False) -> dict[str, Any]:
@@ -119,6 +125,7 @@ class CronJobRow:
             "mcp_servers": list(self.mcp_servers),
             "last_run_at": self.last_run_at,
             "last_status": self.last_status,
+            "desktop_project_id": self.desktop_project_id,
         }
         if include_agent:
             out["agent_id"] = self.agent_id
@@ -129,6 +136,7 @@ class CronJobRow:
 class CronJobRepo:
     def __init__(self, db: DatabasePool) -> None:
         self._db = db
+        self.desktop = DesktopCronRepo(db)
 
     def create(
         self,
@@ -151,8 +159,8 @@ class CronJobRepo:
             conn.execute(
                 "INSERT INTO cron_jobs(cron_id, name, agent_id, user_id, schedule_spec, prompt, "
                 "session_key, model, fresh_thread, task_type, mcp_servers, enabled, "
-                "created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "last_status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     cron_id,
                     (name or "").strip() or default_cron_name(prompt, cron_id),
@@ -166,6 +174,9 @@ class CronJobRepo:
                     task_type,
                     _encode_mcp_servers(mcp_servers),
                     bool_int(enabled),
+                    "needs_device"
+                    if self._db.dialect == "postgresql" and task_type == "agent"
+                    else None,
                     ts,
                     ts,
                 ),
@@ -264,6 +275,12 @@ class CronJobRepo:
         params.append(cron_id)
         with self._db.transaction() as conn:
             conn.execute(f"UPDATE cron_jobs SET {', '.join(fields)} WHERE cron_id = ?", params)
+            if enabled is False and self._db.dialect == "postgresql":
+                conn.execute(
+                    "UPDATE cron_jobs SET desktop_last_task_id=NULL,last_status='cancelled' "
+                    "WHERE cron_id=? AND last_status='waiting_device'",
+                    (cron_id,),
+                )
 
     def delete(self, cron_id: str) -> None:
         with self._db.transaction() as conn:

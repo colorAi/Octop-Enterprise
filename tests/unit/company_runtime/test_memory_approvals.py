@@ -151,6 +151,11 @@ async def test_server_memory_capture_is_idempotent_and_automatic_recall_reaches_
         await client.request("tasks/seed/events", payload)
         await client.request("tasks/seed/events", payload)
         assert len(memory.list_raw(thread_id="thread2")) == 1
+        for reserved in ("model-stream:reserved", "mcp:reserved"):
+            rejected = await client.http.post(
+                "tasks/seed/memory/remember", json={"assertion": "Test", "operation_id": reserved}
+            )
+            assert rejected.status_code == 422
         await client.request(
             "tasks/seed/memory/remember",
             {"assertion": "Prefers concise reports", "operation_id": "preference"},
@@ -393,3 +398,48 @@ async def test_raw_history_remains_searchable_without_automatic_prompt_injection
     finally:
         memory._backend.close()
         await client.close()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Move-Item draft.txt saved.txt",
+        "ren draft.txt saved.txt",
+        "rmdir old-folder",
+        "mv draft.txt saved.txt",
+    ],
+)
+async def test_local_policy_change_controls_next_protected_operation(command):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from octop.infra.company_runtime.approvals import CompanyToolGuard
+
+    approvals = CompanyApprovals()
+    approvals.begin("thread", {"mode": "allow_all"})
+    assert approvals.update({"thread_id": "thread", "hitl_policy": {"mode": "ask"}}) == {
+        "status": "updated"
+    }
+    assert approvals.update({"thread_id": "other", "hitl_policy": {"mode": "allow_all"}}) == {
+        "status": "idle"
+    }
+    request = SimpleNamespace(
+        tool_call={"id": "test", "name": "execute", "args": {"command": command}}
+    )
+    events = []
+    guard = CompanyToolGuard(approvals, "thread", events.append)
+    handler = AsyncMock()
+    work = asyncio.create_task(guard.awrap_tool_call(request, handler))
+    await asyncio.sleep(0)
+    pending = approvals.snapshot("thread")
+    assert pending and pending["action_requests"][0]["args"]["command"] == command
+    handler.assert_not_called()
+    approvals.resolve(
+        {
+            "thread_id": "thread",
+            "pending_id": pending["pending_id"],
+            "decisions": [{"type": "reject"}],
+        }
+    )
+    assert (await work).status == "error"
+    handler.assert_not_called()

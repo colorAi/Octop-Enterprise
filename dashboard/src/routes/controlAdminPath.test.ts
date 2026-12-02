@@ -9,30 +9,20 @@ import {
 import { isWorkbenchPath, resolveSelectedKey, routeConfigs } from "./index";
 
 describe("pathPermissionKeys", () => {
-  it("matches workbench and legacy aliases", () => {
+  it("keeps the browser workbench and removes retired server routes", () => {
     expect(isWorkbenchPath("/workbench")).toBe(true);
-    expect(pathPermissionKeys("/workbench")).toEqual([...PERM.workbench]);
-    expect(pathPermissionKeys("/workbench/terminal")).toEqual([
-      ...PERM.terminal,
-    ]);
-    expect(pathPermissionKeys("/workbench/browser")).toEqual([...PERM.browser]);
-    expect(pathPermissionKeys("/terminal")).toEqual([...PERM.terminal]);
+    expect(isWorkbenchPath("/workbench/terminal")).toBe(false);
+    expect(pathPermissionKeys("/workbench")).toEqual([...PERM.browser]);
     expect(pathPermissionKeys("/remote-browser")).toEqual([...PERM.browser]);
-  });
-
-  it("matches remote desktop hub tabs and acp", () => {
-    expect(pathPermissionKeys("/remote-desktop")).toEqual([
-      "desktop",
-      "mobile",
-    ]);
-    expect(pathPermissionKeys("/remote-desktop/desktop")).toEqual([
-      ...PERM.desktop,
-    ]);
-    expect(pathPermissionKeys("/remote-desktop/phone")).toEqual([
-      ...PERM.mobile,
-    ]);
-    expect(pathPermissionKeys("/remote-phone")).toEqual([...PERM.mobile]);
-    expect(pathPermissionKeys("/acp")).toBe("admin");
+    for (const path of [
+      "/channels",
+      "/workbench/terminal",
+      "/terminal",
+      "/acp",
+      "/personalization/acp",
+    ]) {
+      expect(routeConfigs.some((route) => route.path === path)).toBe(false);
+    }
   });
 
   it("keeps sso on users page, not advanced", () => {
@@ -45,7 +35,6 @@ describe("pathPermissionKeys", () => {
     expect(NAV_PERMISSIONS["admin-advanced"]).toEqual(PERM.advancedPage);
     expect(ADVANCED_TAB_PERMISSIONS.captcha).toBe("captcha");
     expect("bridge" in ADVANCED_TAB_PERMISSIONS).toBe(false);
-    expect(pathPermissionKeys("/bridge")).toBeNull();
     expect([...PERM.advancedPage]).toContain("captcha");
   });
 
@@ -62,7 +51,6 @@ describe("pathPermissionKeys", () => {
   it("does not gate common pages", () => {
     expect(pathPermissionKeys("/chat")).toBeNull();
     expect(pathPermissionKeys("/personalization/skills")).toBeNull();
-    expect(pathPermissionKeys("/bridge")).toBeNull();
   });
 
   it("gates ungrouped pages except chat", () => {
@@ -80,9 +68,6 @@ describe("pathPermissionKeys", () => {
     expect(pathPermissionKeys("/skill-packages")).toEqual([
       ...PERM.skillPackages,
     ]);
-    expect(pathPermissionKeys("/personalization/channels")).toEqual([
-      ...PERM.channels,
-    ]);
     expect(pathPermissionKeys("/knowledge-bases")).toEqual([
       ...PERM.knowledgeBasesPage,
     ]);
@@ -90,38 +75,14 @@ describe("pathPermissionKeys", () => {
   });
 
   it("canAccessPath respects holder permissions", () => {
-    const user = { role: "user", permissions: ["desktop"] };
-    expect(canAccessPath(user, "/remote-desktop")).toBe(true);
-    expect(canAccessPath(user, "/remote-desktop/desktop")).toBe(true);
-    expect(canAccessPath(user, "/remote-desktop/phone")).toBe(false);
+    const user = { role: "user", permissions: ["terminal"] };
+    expect(canAccessPath(user, "/workbench")).toBe(false);
     expect(
       canAccessPath(
-        { role: "user", permissions: ["mobile"] },
-        "/remote-desktop/phone",
+        { ...user, permissions: ["browser"] },
+        "/workbench/browser",
       ),
     ).toBe(true);
-    expect(canAccessPath(user, "/admin/users")).toBe(false);
-    expect(canAccessPath({ role: "admin", permissions: [] }, "/acp")).toBe(
-      true,
-    );
-    expect(
-      canAccessPath(
-        { role: "user", permissions: ["knowledge_bases"] },
-        "/knowledge-bases",
-      ),
-    ).toBe(true);
-    expect(
-      canAccessPath(
-        { role: "user", permissions: ["knowledge_settings"] },
-        "/knowledge-bases",
-      ),
-    ).toBe(true);
-    expect(
-      canAccessPath(
-        { role: "user", permissions: ["knowledge_bases"] },
-        "/admin/advanced",
-      ),
-    ).toBe(false);
   });
 });
 

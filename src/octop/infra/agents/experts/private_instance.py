@@ -30,9 +30,7 @@ async def instantiate_private(
     if shards is not None:
         async with shards.activity(user_id, identity):
             await asyncio.to_thread(shards.assert_user, user_id)
-            return await shards.retry_sandbox(
-                lambda: _instantiate_private(registry, source, user_id, identity, shared=shared)
-            )
+            return await _instantiate_private(registry, source, user_id, identity, shared=shared)
     return await _instantiate_private(registry, source, user_id, identity, shared=shared)
 
 

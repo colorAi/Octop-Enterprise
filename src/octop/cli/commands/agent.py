@@ -19,13 +19,11 @@ def agent() -> None:
 
 @agent.command("create")
 @click.argument("name")
-@click.option("--persona-mbti", "persona_mbti", default=None)
 @click.option("--default-model", "default_model", default=None)
 @click.option("--template", "template_name", default=None, help="Agent template name.")
 @click.option("--user", "as_user", default=None, help="Create for another user (admin)")
 def create(
     name: str,
-    persona_mbti: str | None,
     default_model: str | None,
     template_name: str | None,
     as_user: str | None,
@@ -48,7 +46,6 @@ def create(
             spec = AgentCreateSpec(
                 name=name,
                 user_id=uid,
-                persona_mbti=persona_mbti,
                 default_model=default_model,
                 template_name=template_name,
             )
@@ -165,8 +162,11 @@ def use_agent(agent_id: str) -> None:
 
 def _act(action: str, agent_id: str, as_user: str | None) -> None:
     from octop.cli.support.acting import resolve_cli_acting_user_id
+    from octop.cli.support.ctx import require_personal_cli_execution
     from octop.cli.support.embedded_ops import agent_action
 
+    if action != "delete":
+        require_personal_cli_execution()
     try:
         resolve_cli_acting_user_id(agent_id, as_user)
     except OctopError as exc:

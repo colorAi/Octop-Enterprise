@@ -509,10 +509,12 @@ async def test_state_update_does_not_replace_stream_error(archive):
 
 @pytest.mark.asyncio
 async def test_dashboard_processor_writes_only_new_archive(archive):
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
     from octop_gateway.models import ChannelSubject, InboundMessage, TextContent
 
+    from octop.config import DatabaseConfig, OctopConfig
     from octop.infra.gateway.process.processor import GlobalProcessor
     from octop.infra.gateway.slash.dispatcher import SlashDispatcher
     from octop.infra.gateway.ws import WS_CHANNEL_ID
@@ -521,7 +523,13 @@ async def test_dashboard_processor_writes_only_new_archive(archive):
         yield {"type": "reasoning", "message_id": "answer", "content": "thought"}
         yield {"type": "token", "message_id": "answer", "content": "answer"}
 
+    user_repo = MagicMock()
+    user_repo.get.return_value = SimpleNamespace(
+        id=1, role="admin", disabled=False, preferences_json=None
+    )
     manager = MagicMock()
+    manager.octop_config = OctopConfig(database=DatabaseConfig(driver="sqlite"))
+    manager._repos.user_repo = user_repo
     manager.stream = stream
     manager.merge_turn_mcp_servers.return_value = None
     manager.prepare_chat_mcp = AsyncMock(return_value=[])
@@ -623,6 +631,7 @@ async def test_checkpoint_cursor_pins_old_snapshot_without_copying(archive):
     )
     graph = SimpleNamespace(aget_state=AsyncMock(return_value=state))
     registry = MagicMock()
+    registry.runtime_shards = None
     registry.get_agent.return_value = SimpleNamespace(graph=graph)
     first = await read_page(archive, registry, "a", "t", limit=2)
     tracker = RecordingTracker(
@@ -674,10 +683,12 @@ def _committed_messages(archive):
 
 
 def _dashboard_with_chunks(archive, chunks):
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
     from octop_gateway.models import ChannelSubject, InboundMessage, TextContent
 
+    from octop.config import DatabaseConfig, OctopConfig
     from octop.infra.gateway.process.processor import GlobalProcessor
     from octop.infra.gateway.slash.dispatcher import SlashDispatcher
     from octop.infra.gateway.ws import WS_CHANNEL_ID
@@ -686,7 +697,13 @@ def _dashboard_with_chunks(archive, chunks):
         for chunk in chunks:
             yield chunk
 
+    user_repo = MagicMock()
+    user_repo.get.return_value = SimpleNamespace(
+        id=1, role="admin", disabled=False, preferences_json=None
+    )
     manager = MagicMock()
+    manager.octop_config = OctopConfig(database=DatabaseConfig(driver="sqlite"))
+    manager._repos.user_repo = user_repo
     manager.stream = stream
     manager.merge_turn_mcp_servers.return_value = None
     manager.prepare_chat_mcp = AsyncMock(return_value=[])
@@ -784,10 +801,12 @@ async def test_write_failure_does_not_deliver_or_retry_uncommitted_content(archi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stop_on_error", [False, True])
 async def test_dashboard_error_keeps_partial_tokens_and_error(archive, stop_on_error):
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
     from octop_gateway.models import ChannelSubject, InboundMessage, TextContent
 
+    from octop.config import DatabaseConfig, OctopConfig
     from octop.infra.gateway.process.processor import GlobalProcessor
     from octop.infra.gateway.slash.dispatcher import SlashDispatcher
     from octop.infra.gateway.ws import WS_CHANNEL_ID
@@ -796,7 +815,13 @@ async def test_dashboard_error_keeps_partial_tokens_and_error(archive, stop_on_e
         yield {"type": "token", "message_id": "m", "content": "partial answer"}
         raise RuntimeError("Error code: 402 insufficient balance")
 
+    user_repo = MagicMock()
+    user_repo.get.return_value = SimpleNamespace(
+        id=1, role="admin", disabled=False, preferences_json=None
+    )
     manager = MagicMock()
+    manager.octop_config = OctopConfig(database=DatabaseConfig(driver="sqlite"))
+    manager._repos.user_repo = user_repo
     manager.stream = stream
     manager.merge_turn_mcp_servers.return_value = None
     manager.prepare_chat_mcp = AsyncMock(return_value=[])

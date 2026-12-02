@@ -32,9 +32,7 @@ def test_domain_experts_offer_six_task_examples() -> None:
     """Recurring-work templates keep a full two-column empty state."""
     richer = (
         "news-trend",
-        "stock-assistant",
         "ops-engineer",
-        "parenting-companion",
     )
     for expert_id in richer:
         data = json.loads((_LIBRARY / expert_id / "manifest.json").read_text(encoding="utf-8"))

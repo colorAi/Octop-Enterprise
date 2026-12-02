@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -135,7 +136,7 @@ func TestProjectBrowsingDoesNotWaitForToolStartup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project.Path, "notes.txt"), []byte("existing work"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	installation, err = companyprojects.InstallationToken(companyStateDir(app.companyURL, 7))
+	installation, err = companyprojects.InstallationToken(companyStateDir(app.companyURL, 7, "test-installation"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,10 +230,12 @@ func TestProjectMigrationUsesLatestReceiptAndOriginalConsent(t *testing.T) {
 	if _, err := store.ForThread("outside"); err == nil {
 		t.Fatal("migration expanded old consent")
 	}
-	if store.Snapshot().Current != "" {
-		t.Fatal("migration selected a default project")
+	catalog := store.Snapshot()
+	root, err := filepath.EvalSymlinks(original)
+	if err != nil || catalog.Projects[catalog.Current].Path != root {
+		t.Fatal("authorized legacy root was not selected as the default project")
 	}
-	if len(store.Snapshot().Projects) != 2 {
+	if len(catalog.Projects) != 3 {
 		t.Fatal("duplicate migration")
 	}
 	if err := store.Update(p.ID, "", false, true); err != nil {
@@ -243,6 +246,102 @@ func TestProjectMigrationUsesLatestReceiptAndOriginalConsent(t *testing.T) {
 	}
 	if _, err := store.ForThread("chat"); err == nil {
 		t.Fatal("migration restored an explicitly revoked grant")
+	}
+}
+
+func TestProjectMigrationWithoutReceiptsPreservesConsentAndSelection(t *testing.T) {
+	state, root := t.TempDir(), t.TempDir()
+	filename := filepath.Join(state, "projects.json")
+	store, err := companyprojects.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateProjectReceipts(store, state, root, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Snapshot().Projects) != 0 {
+		t.Fatal("ungranted folder became a project")
+	}
+	if err := migrateProjectReceipts(store, state, root, true); err != nil {
+		t.Fatal(err)
+	}
+	first := store.Snapshot().Current
+	if _, err := store.ForID(first); err != nil {
+		t.Fatal("missing default project", err)
+	}
+	if err := store.Update(first, "", true, true); err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err = companyprojects.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateProjectReceipts(store, state, root, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ForID(first); err == nil || store.Snapshot().Current != other.ID {
+		t.Fatal("migration restored revoked consent or replaced the user's selection")
+	}
+}
+
+func TestProjectModeDoesNotFallBackToOldFileGrant(t *testing.T) {
+	app := startupTestApp(t)
+	app.projectSupported = true
+	store, err := app.projectStoreLocked(app.companyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A stale grant must not authorize a path absent from the project catalog.
+	app.workspacePath = t.TempDir()
+	if _, err := app.artifactRootLocked(filepath.Join(app.workspacePath, "file")); err == nil {
+		t.Fatal("file access used the old single-folder grant")
+	}
+	if app.runtimePreviewScopeCurrent("nonce", app.companyURL, app.workspacePath, app.runtimeEpoch) {
+		t.Fatal("preview used the old single-folder grant")
+	}
+	if _, err := store.Register(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	app.workspacePath, app.workspaceGrant = "", nil
+	preparing := errors.New("preparing project tools")
+	_, err = app.ensureRuntimeProcess("nonce", app.companyURL, "start", func() (string, error) { return "", preparing })
+	if !errors.Is(err, preparing) {
+		t.Fatal("project runtime still needs a single-folder grant", err)
+	}
+}
+
+func TestUnknownPeerCannotUseLegacyFolderAndProjectModeReleasesGrant(t *testing.T) {
+	app := startupTestApp(t)
+	app.projectCapabilitiesKnown = false
+	path := app.workspacePath
+	if _, err := app.artifactRootLocked(filepath.Join(path, "receipt")); err == nil {
+		t.Fatal("file access before capability negotiation")
+	}
+	grant, err := app.company.AddGrant(context.Background(), path, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.workspaceGrant = &grant
+	if err := app.setProjectModeLocked(true); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.company.Grants()) != 0 || app.workspaceGrant != nil || app.workspacePath != "" {
+		t.Fatal("single-folder grant survived migration")
+	}
+	store := app.projectStore
+	if current := store.Snapshot().Current; current != "" {
+		t.Fatal("new installation inherited a project", current)
+	}
+	registered, err := store.Register(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ForID(registered.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -381,5 +480,135 @@ func TestProjectLocalArtifactAllowsNativeFilename(t *testing.T) {
 	}
 	if _, err := app.resolveArtifactPathLocked(original); err == nil {
 		t.Fatal("revoked directory was still authorized")
+	}
+}
+
+func TestTimerUsesApprovedProjectWithoutChangingActiveProject(t *testing.T) {
+	var selected string
+	requests := 0
+	app := startupTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/company-runtime/capabilities" {
+			_, _ = w.Write([]byte(`{"protocol_version":1,"features":["checkpoint_batches","multi_project_v1","desktop_schedules_v1"]}`))
+			return
+		}
+		if r.URL.Path != "/api/company-runtime/projects/"+selected+"/threads" {
+			t.Error("unexpected request", r.URL.Path)
+		}
+		requests++
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer func() { app.companyMu.Lock(); app.stopCompanyRuntimeLocked(); app.companyMu.Unlock() }()
+	store, err := app.scheduleStore("nonce", app.companyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected = project.ID
+	active, err := store.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := companyprojects.Schedule{CronID: "report", BindingID: "binding", ProjectID: project.ID, AgentID: "expert", Prompt: "Summarize the approved report"}
+	if err := store.ApproveSchedule(job); err != nil {
+		t.Fatal(err)
+	}
+	due := json.RawMessage(`{"cron_id":"report","binding_id":"binding","task_id":"sjob_123","thread_id":"timer_binding","text":"substituted","project_root":"/other"}`)
+	prepared, err := app.scheduledStartParams("nonce", app.companyURL, due)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := app.projectStartParamsLocked("nonce", app.companyURL, prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if json.Unmarshal(params, &decoded) != nil || decoded["text"] != job.Prompt || decoded["project_root"] != project.Path || store.Snapshot().Current != active.ID || requests != 1 {
+		t.Fatal("incorrect scheduled project", decoded)
+	}
+	if _, _, _, ok := parseRuntimeEvent("desktop:runtime:nonce:1:scheduled_start:%7B%7D", "nonce"); ok {
+		t.Fatal("timer worker exposed to webview")
+	}
+	if _, err = app.performRuntimeAction("nonce", app.companyURL, "start", prepared); err == nil || err.Error() != "invalid_schedule_occurrence" {
+		t.Fatal("reserved timer identity accepted from manual start", err)
+	}
+	if _, err = store.Relocate(project.ID, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.scheduledStartParams("nonce", app.companyURL, due); err == nil || err.Error() != "schedule_not_approved" {
+		t.Fatal("old timer followed a changed directory", err)
+	}
+}
+
+func TestTimerPreStartFailureReportsErrorReceipt(t *testing.T) {
+	var reported []map[string]string
+	var projectID string
+	var threadCreateStatus int
+	app := startupTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/company-runtime/capabilities":
+			_, _ = w.Write([]byte(`{"protocol_version":1,"features":["checkpoint_batches","multi_project_v1","desktop_schedules_v1"]}`))
+		case "/api/company-runtime/schedules/due":
+			_, _ = w.Write([]byte(`[{"cron_id":"report","binding_id":"binding","task_id":"sjob_prestart","thread_id":"timer_binding"}]`))
+		case "/api/company-runtime/schedules/report":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			reported = append(reported, body)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/api/company-runtime/projects/" + projectID + "/threads":
+			w.WriteHeader(threadCreateStatus)
+			if threadCreateStatus == http.StatusForbidden {
+				_, _ = w.Write([]byte(`{"error":{"code":"EXPERT_NOT_ASSIGNED"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	}))
+	defer func() { app.companyMu.Lock(); app.stopCompanyRuntimeLocked(); app.companyMu.Unlock() }()
+
+	store, err := app.scheduleStore("nonce", app.companyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	project, err := store.Register(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectID = project.ID
+	if err := store.ApproveSchedule(companyprojects.Schedule{
+		CronID:    "report",
+		BindingID: "binding",
+		ProjectID: project.ID,
+		AgentID:   "expert",
+		Prompt:    "Run check",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deterministic server pre-start rejection: EXPERT_NOT_ASSIGNED -> reports error receipt.
+	threadCreateStatus = http.StatusForbidden
+	if !app.pollDesktopSchedulesOnce("nonce", app.companyURL) {
+		t.Fatal("expected poll loop to stay active")
+	}
+	if len(reported) != 1 || reported[0]["task_id"] != "sjob_prestart" || reported[0]["status"] != "error" {
+		t.Fatalf("expected error receipt on EXPERT_NOT_ASSIGNED, got %+v", reported)
+	}
+
+	// Missing local project directory before Python runtime start -> also reports error receipt.
+	threadCreateStatus = http.StatusOK
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	reported = nil
+	if !app.pollDesktopSchedulesOnce("nonce", app.companyURL) {
+		t.Fatal("expected poll loop to stay active")
+	}
+	if len(reported) != 1 || reported[0]["task_id"] != "sjob_prestart" || reported[0]["status"] != "error" {
+		t.Fatalf("expected error receipt on directory_unavailable, got %+v", reported)
 	}
 }

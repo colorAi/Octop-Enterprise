@@ -11,8 +11,6 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
-  History,
-  ArrowLeft,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -35,8 +33,7 @@ type Props = {
   threadId?: string | null;
   onNewChat: (agentId: string, projectId?: string) => void;
   onSelect: (threadId: string, agentId: string) => void;
-  serverHistory?: ReactNode;
-  onOpenServerHistory?: () => void;
+  onRefreshWebHistory?: () => void;
   children: ReactNode;
 };
 
@@ -320,8 +317,7 @@ export function ProjectNavigation({
   threadId,
   onNewChat,
   onSelect,
-  serverHistory,
-  onOpenServerHistory,
+  onRefreshWebHistory,
   children,
 }: Props) {
   const { t } = useTranslation();
@@ -334,7 +330,6 @@ export function ProjectNavigation({
     null,
   );
   const [revision, setRevision] = useState(0);
-  const [showServerHistory, setShowServerHistory] = useState(false);
   const experts = useMemo(
     () => agents.filter((a) => !a.history_only && a.kind !== "team"),
     [agents],
@@ -426,7 +421,7 @@ export function ProjectNavigation({
               aria-label={t("chat.refreshWebHistory")}
               title={t("chat.refreshWebHistory")}
               icon={<RefreshCw size={14} />}
-              onClick={onOpenServerHistory}
+              onClick={onRefreshWebHistory}
             />
           </div>
           <p className={styles.folderHint}>{t("chat.webHistoryHint")}</p>
@@ -444,23 +439,6 @@ export function ProjectNavigation({
         />
         {children}
       </>
-    );
-  if (showServerHistory && serverHistory)
-    return (
-      <div className={styles.navigation}>
-        <div className={styles.heading}>
-          <Button
-            type="text"
-            size="small"
-            aria-label={t("chat.backToProjects")}
-            title={t("chat.backToProjects")}
-            icon={<ArrowLeft size={14} />}
-            onClick={() => setShowServerHistory(false)}
-          />
-          <strong>{t("chat.serverHistory")}</strong>
-        </div>
-        <div className={styles.historyList}>{serverHistory}</div>
-      </div>
     );
   const visible = Object.values(state?.projects ?? {}).filter((p) => !p.hidden);
   return (
@@ -492,19 +470,6 @@ export function ProjectNavigation({
       >
         添加项目文件夹
       </Button>
-      {serverHistory && (
-        <Button
-          type="text"
-          className={styles.addProject}
-          icon={<History size={15} />}
-          onClick={() => {
-            onOpenServerHistory?.();
-            setShowServerHistory(true);
-          }}
-        >
-          {t("chat.serverHistory")}
-        </Button>
-      )}
       {projects.error && <Alert type="warning" message={projects.error} />}
       <div className={styles.projectList}>
         {visible.map((project) => (

@@ -82,7 +82,7 @@ class CronJob:
         ts = int(time.time())
 
         try:
-            await self._delivery_service.deliver(
+            delivery = await self._delivery_service.deliver(
                 CronDeliveryCommand(
                     cron_id=self._cron_id,
                     cron_name=self._name,
@@ -97,6 +97,9 @@ class CronJob:
                     scheduled_at=scheduled_at,
                 )
             )
+            if delivery == "desktop":
+                # Only the actual local runtime receipt can mark a desktop run successful.
+                return
         except Exception as exc:
             METRICS.inc("cron_errors_total")
             logger.exception("cron job %s failed", self._cron_id)

@@ -13,6 +13,7 @@ from octop.api.middleware.jwt_auth import install
 from octop.api.routers.company_runtime import router
 from octop.config import OctopConfig
 from octop.infra.company_runtime.client import CompanyClient
+from octop.infra.company_runtime.model_streams import ModelStreams
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import PostgresPool, SqlitePool
 from octop.infra.db.services import build_shared_services
@@ -62,7 +63,7 @@ def company(tmp_path, request):
             2,
             now,
         )
-    server = SimpleNamespace(_started=True, services=services)
+    server = SimpleNamespace(_started=True, services=services, company_model_streams=ModelStreams())
     app = FastAPI()
     app.state.octop_server = server
     app.include_router(router, prefix="/api")

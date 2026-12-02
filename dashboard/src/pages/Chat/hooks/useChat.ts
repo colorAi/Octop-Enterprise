@@ -16,7 +16,10 @@ import type {
   CallEntry,
 } from "../../../api/types";
 import type { HitlSessionPolicy } from "../../../api/types/hitl";
-import type { ThreadArtifact } from "../../../api/modules/octopThreads";
+import type {
+  OctopThreadHistory,
+  ThreadArtifact,
+} from "../../../api/modules/octopThreads";
 import { getAuthToken } from "../../../api/request";
 import { tokenSessionIdentity } from "../../../utils/authSession";
 import * as chatStore from "./chatStore";
@@ -42,7 +45,6 @@ import {
   retainedHistoryPrefix,
 } from "../utils/mergeHistoryTail";
 import { promoteAskUserToolMessage } from "../utils/pendingHitl";
-import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
 import type {
   ChatAttachment,
   ChatMessage,
@@ -411,6 +413,29 @@ function enrichAttachmentPreviewUrls(
 }
 
 function convertCallEntries(entries: CallEntry[]): ChatMessage[] {
+  entries = entries.flatMap((entry) => {
+    if (entry.role !== "assistant") return [entry];
+    const calls = entry.content.filter(
+      (block) => extractToolData([block])?.kind === "call",
+    );
+    if (!calls.length) return [entry];
+    const other = entry.content.filter((block) => !calls.includes(block));
+    const parts = [
+      ...(other.length ? [other] : []),
+      ...calls.map((block) => [block]),
+    ];
+    return parts.map((content, i) =>
+      i === 0
+        ? { ...entry, content }
+        : {
+            ...entry,
+            content,
+            usage: undefined,
+            edited_files: undefined,
+            message_id: `${entry.message_id || entry.entry_index}:tool:${i}`,
+          },
+    );
+  });
   const raw: InternalChatMessage[] = entries.map((entry, index) => {
     const tool = extractToolData(entry.content);
     const toolFeedback = parseToolExecutionFeedback(tool?.data.output);
@@ -451,6 +476,9 @@ function convertCallEntries(entries: CallEntry[]): ChatMessage[] {
           ? "system"
           : "assistant",
       content: cleanedText,
+      ...(typeof entry.localStoppedTaskId === "string"
+        ? { localStoppedTaskId: entry.localStoppedTaskId }
+        : {}),
       contentBlocks:
         cleanedText !== textContent && contentBlocks
           ? contentBlocks.map((b) =>
@@ -685,6 +713,7 @@ function toHistoryContentBlocks(content: unknown): unknown[] {
 }
 
 function isDisplayableHistoryMessage(message: ChatMessage): boolean {
+  if (message.localStoppedTaskId) return true;
   if (message.hitlData) return true;
   if (message.toolData) return true;
   if (message.attachments && message.attachments.length > 0) return true;
@@ -708,8 +737,12 @@ export function convertHistoryMessages(
     edited_files?: string[];
   }>,
   agentId?: string,
+  stops: OctopThreadHistory["local_stopped_turns"] = [],
 ): ChatMessage[] {
-  const entries: CallEntry[] = messages.map((message, index) => {
+  const stoppedAfter = new Map(
+    stops.map((stop) => [stop.after_message_id, stop]),
+  );
+  const entries: CallEntry[] = messages.flatMap((message, index) => {
     const meta: Record<string, unknown> = {};
     if (message.composer_context) {
       meta.composer_context = message.composer_context;
@@ -717,7 +750,7 @@ export function convertHistoryMessages(
     if (message.inbound_attachments) {
       meta.inbound_attachments = message.inbound_attachments;
     }
-    return {
+    const entry: CallEntry = {
       message_id: message.id,
       entry_index: `hist-${index}`,
       role: message.role,
@@ -739,19 +772,36 @@ export function convertHistoryMessages(
           )
         : undefined,
     };
+    const stop = message.id ? stoppedAfter.get(message.id) : undefined;
+    if (!stop) return [entry];
+    const partial = stop.content.filter(
+      (block) => block.type === "text" || block.type === "thinking",
+    );
+    return [
+      entry,
+      ...(partial.length
+        ? [
+            {
+              message_id: `${stop.task_id}_partial`,
+              role: "assistant",
+              content: partial,
+              timestamp: entry.timestamp,
+            },
+          ]
+        : []),
+      {
+        message_id: `${stop.task_id}_stopped`,
+        role: "system",
+        content: [],
+        localStoppedTaskId: stop.task_id,
+        timestamp: entry.timestamp,
+      },
+    ];
   });
   const converted = convertCallEntries(entries).filter(
     isDisplayableHistoryMessage,
   );
-  const rewritten = agentId
-    ? converted.map((message) => {
-        const speaker = rewritePeerSpeakerId(agentId, message.speakerAgentId);
-        return speaker && speaker !== message.speakerAgentId
-          ? { ...message, speakerAgentId: speaker }
-          : message;
-      })
-    : converted;
-  return agentId ? enrichAttachmentPreviewUrls(rewritten, agentId) : rewritten;
+  return agentId ? enrichAttachmentPreviewUrls(converted, agentId) : converted;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -811,6 +861,20 @@ async function loadThreadHistory(
           message.role === "tool",
       ),
       agentId,
+      history.local_stopped_turns ??
+        (offset === 0 &&
+        !params.cursor &&
+        history.local_task_status === "cancelled" &&
+        history.local_task_id &&
+        history.messages.at(-1)?.id
+          ? [
+              {
+                task_id: history.local_task_id,
+                after_message_id: history.messages.at(-1)!.id!,
+                content: [],
+              },
+            ]
+          : []),
     ),
     history.hitl_pending,
   );

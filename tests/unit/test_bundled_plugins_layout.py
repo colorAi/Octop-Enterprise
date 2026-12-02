@@ -69,7 +69,7 @@ def test_offline_bundled_plugins_load() -> None:
     PluginRegistry.reset()
     root = default_bundled_plugins_root()
     try:
-        for name in ("fortune", "pomodoro", "mini-games", "qrcode", "tetris"):
+        for name in ("color-convert", "ip-lookup", "qrcode", "server-status", "unit-convert"):
             loaded = load_plugin_dir(root / name, install_deps=False)
             assert loaded.manifest.id == name
             assert loaded.tools

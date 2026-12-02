@@ -50,6 +50,7 @@ clean:
 		$(REPO_ROOT)/desktop/portable/wheels \
 		$(REPO_ROOT)/desktop/portable/.cache \
 		$(REPO_ROOT)/desktop/portable/release
-	rm -f $(REPO_ROOT)/desktop/portable/requirements-*.txt \
+	rm -f $(REPO_ROOT)/desktop/portable/requirements-{darwin,linux,windows}-*.txt \
+		$(REPO_ROOT)/desktop/portable/constraints-{darwin,linux,windows}-*.txt \
 		$(REPO_ROOT)/desktop/portable/overrides-*.txt
 	@echo "[green] removed generated files under $(REPO_ROOT)/desktop/portable"

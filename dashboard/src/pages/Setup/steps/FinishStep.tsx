@@ -75,7 +75,7 @@ export default function FinishStep({ adminCreds, providerDraft }: Props) {
       if (!cancelled) {
         setRunning(false);
         setTimeout(() => {
-          if (!cancelled) navigate("/chat", { replace: true });
+          if (!cancelled) navigate("/", { replace: true });
         }, 400);
       }
     })();

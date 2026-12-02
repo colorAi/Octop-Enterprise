@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from octop_harness.middleware.model_settings import (
+from octop.engine import (
     CONFIGURABLE_MAX_INPUT_TOKENS,
     CONFIGURABLE_MODEL_SETTINGS,
 )

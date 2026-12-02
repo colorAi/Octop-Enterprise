@@ -14,7 +14,7 @@ import { apiErrorMessage } from "../../utils/apiError";
 import { applyUserLocale } from "../../utils/locale";
 import { notifySsoOpener } from "../../utils/ssoPopup";
 
-const DEFAULT_REDIRECT = "/chat";
+const DEFAULT_REDIRECT = "/";
 
 /** Return an internal destination, never an absolute or protocol-relative URL. */
 export function safeRedirect(path: string | null): string {

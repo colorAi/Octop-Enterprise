@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { request } from "../../../api/request";
 import { useAgent } from "../../../context/AgentContext";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { ownedSoloExperts } from "../../../utils/sharedExpert";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { message } from "@/utils/antdMessage";
@@ -60,7 +61,11 @@ export default function SkillSourcePickerModal({
 }: SkillSourcePickerModalProps) {
   const { t } = useTranslation();
   const { agents } = useAgent();
-  const [tab, setTab] = useState<PickerTab>("hub");
+  const currentUser = useCurrentUser();
+  const publicSkillHubEnabled = Boolean(currentUser?.public_skillhub_enabled);
+  const [tab, setTab] = useState<PickerTab>(
+    publicSkillHubEnabled ? "hub" : "agents",
+  );
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
@@ -77,12 +82,12 @@ export default function SkillSourcePickerModal({
 
   useEffect(() => {
     if (!open) {
-      setTab("hub");
+      setTab(publicSkillHubEnabled ? "hub" : "agents");
       setSelectedAgentId(null);
       setSkills([]);
       setQuery("");
     }
-  }, [open]);
+  }, [open, publicSkillHubEnabled]);
 
   useEffect(() => {
     if (!open || !selectedAgentId) {
@@ -179,17 +184,19 @@ export default function SkillSourcePickerModal({
       onClose={onClose}
       destroyOnHidden
     >
-      <Segmented
-        block
-        value={tab}
-        onChange={(value) => setTab(value === "agents" ? "agents" : "hub")}
-        options={[
-          { label: t("experts.addSkillFromHub"), value: "hub" },
-          { label: t("experts.addSkillFromAgent"), value: "agents" },
-        ]}
-        style={{ marginBottom: 16 }}
-      />
-      {tab === "hub" ? (
+      {publicSkillHubEnabled ? (
+        <Segmented
+          block
+          value={tab}
+          onChange={(value) => setTab(value === "agents" ? "agents" : "hub")}
+          options={[
+            { label: t("experts.addSkillFromHub"), value: "hub" },
+            { label: t("experts.addSkillFromAgent"), value: "agents" },
+          ]}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+      {publicSkillHubEnabled && tab === "hub" ? (
         <SkillHubTab
           target={{ type: "browse" }}
           onPick={handlePickHub}

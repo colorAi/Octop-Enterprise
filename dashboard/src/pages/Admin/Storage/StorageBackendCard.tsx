@@ -60,43 +60,6 @@ export function StorageBackendCard({
         body: JSON.stringify({ enabled: next }),
       });
       await onSaved();
-      // Enabling a Docker sandbox should kick off image pull immediately.
-      if (
-        next &&
-        (backend.kind === "docker" || backend.kind === "opensandbox")
-      ) {
-        setTesting(true);
-        const hide = message.loading(
-          t(
-            backend.kind === "opensandbox"
-              ? "storage.opensandboxInstalling"
-              : "storage.dockerPulling",
-          ),
-          0,
-        );
-        try {
-          const result = await request<{
-            ok: boolean;
-            message?: string;
-            message_key?: string;
-          }>(`/admin/storage-backends/${backend.id}/test`, { method: "POST" });
-          hide();
-          if (result.ok) {
-            message.success(
-              storageProbeMessage(result, t, "storage.testSuccess"),
-            );
-          } else {
-            message.error(storageProbeMessage(result, t, "storage.testFailed"));
-          }
-        } catch (err) {
-          hide();
-          message.error(
-            err instanceof Error ? err.message : t("storage.testFailed"),
-          );
-        } finally {
-          setTesting(false);
-        }
-      }
     } catch {
       message.error(t("storage.toggleFailed"));
     } finally {

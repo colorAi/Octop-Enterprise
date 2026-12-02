@@ -169,13 +169,18 @@ async def test_admin_permission_edit_automatically_notifies_only_target(environm
     env = environment
     row = SimpleNamespace(id=2, username="employee", role="user")
     env.server.user_manager.get_row = lambda uid: row
-    env.server.user_manager.set_permissions = AsyncMock()
+    env.server.user_manager.edit_profile = AsyncMock(return_value=row)
     monkeypatch.setattr(users, "_row_to_dict", lambda *args: {"id": 2})
     await users.patch_user(
         2, users.UserPatchBody(permissions=["browser", "users"]), env.admin, env.server
     )
-    env.server.user_manager.set_permissions.assert_awaited_once_with(
-        "employee", ["browser", "users"]
+    env.server.user_manager.edit_profile.assert_awaited_once_with(
+        2,
+        {"permissions": ["browser", "users"]},
+        policies={},
+        knowledge_ids=None,
+        model_access=None,
+        actor="admin",
     )
     assert env.frames[2] == [{"type": "client_config_changed"}]
     assert not env.frames[1] and not env.frames[3]

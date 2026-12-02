@@ -10,7 +10,6 @@ import {
   Users,
   Globe,
   FilePen,
-  Terminal,
   FolderOpen,
   Activity,
 } from "lucide-react";
@@ -144,7 +143,6 @@ function ChatPageInner() {
   const user = useCurrentUser();
   const { layoutMode } = useLayoutMode();
   const isMinimalLayout = layoutMode === "minimal";
-  const canTerminal = userCan(user, "terminal");
   const canConfigureModels = navAllowed(user, "models");
   const chatHistoryRail = useChatHistoryRail();
   const [browserRecording, setBrowserRecording] = useState(false);
@@ -216,16 +214,14 @@ function ChatPageInner() {
     () => agents.find((a) => a.agent_id === resolvedAgentId) ?? null,
     [agents, resolvedAgentId],
   );
-  const agentChatReady = isAgentChatReady(activeAgent?.state, activeAgent);
+  const agentChatReady = isAgentChatReady(activeAgent?.state);
   const trajectoryEnabled =
     activeAgent !== null && activeAgent.config?.enable_trajectory !== false;
   const sharedExpertViewer = isSharedExpertViewer(activeAgent ?? {});
   const isTeamChat = isTeamAgent(activeAgent);
   const { device, initializing: deviceInitializing } = useChatDeviceSelection(
     resolvedAgentId,
-    isTeamChat ||
-      Boolean(activeAgent?.is_shared) ||
-      Boolean(activeAgent?.bridge),
+    isTeamChat || Boolean(activeAgent?.is_shared),
   );
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
   const [profileAgentId, setProfileAgentId] = useState<string | null>(null);
@@ -259,10 +255,6 @@ function ChatPageInner() {
   const sidebarAgents = useMemo(
     () => selectEnabledExperts(agents, resolvedAgentId, { pinActive: false }),
     [agents, resolvedAgentId],
-  );
-  const historyAgents = useMemo(
-    () => agents.filter((agent) => !agent.requires_private_instance),
-    [agents],
   );
 
   const {
@@ -414,11 +406,7 @@ function ChatPageInner() {
     controlOwner: browserControlOwner,
     environment: browserEnvironment,
     refresh: refreshBrowserSession,
-  } = useBrowserSessionState(
-    threadId,
-    hasBrowserTool,
-    activeAgent?.bridge ? activeAgent.bridge_connection_id : null,
-  );
+  } = useBrowserSessionState(threadId, hasBrowserTool);
 
   refreshBrowserRef.current = refreshBrowserSession;
 
@@ -437,10 +425,8 @@ function ChatPageInner() {
     openKnowledgeCitation,
     openWorkspaceTab,
     openBrowserTab,
-    openTerminalTab,
     toggleBrowserPanel,
     toggleWorkspacePanel,
-    toggleTerminalPanel,
     openToolUiTab,
     focusToolUiTab,
     closeTab: closeDockTab,
@@ -456,10 +442,6 @@ function ChatPageInner() {
   );
 
   const chromeCheckInFlightRef = useRef(false);
-  const bridgeConnectionId =
-    activeAgent?.bridge && activeAgent.bridge_connection_id
-      ? activeAgent.bridge_connection_id
-      : null;
   const ensureChromeThen = useCallback(
     async (then: () => void) => {
       // A live session means Chrome is already running — skip the probe.
@@ -469,19 +451,6 @@ function ChatPageInner() {
         try {
           const env = await browserApi.checkEnvStatus(resolvedAgentId);
           if (shouldJumpToChromeInstall(env)) {
-            // Peer Chromium install is not tunneled — only nudge local install UX.
-            if (bridgeConnectionId) {
-              showConfirmModal(
-                {
-                  title: t("browserWorkspace.chromeMissingTitle"),
-                  content: t("chat.remoteExpert.manageToast"),
-                  okText: t("common.confirm"),
-                  cancelText: t("common.cancel"),
-                },
-                { isMobile },
-              );
-              return;
-            }
             showConfirmModal(
               {
                 title: t("browserWorkspace.chromeMissingTitle"),
@@ -504,14 +473,7 @@ function ChatPageInner() {
       }
       then();
     },
-    [
-      browserSessionId,
-      bridgeConnectionId,
-      isMobile,
-      navigate,
-      resolvedAgentId,
-      t,
-    ],
+    [browserSessionId, isMobile, navigate, resolvedAgentId, t],
   );
 
   const handleToggleBrowserPanel = useCallback(() => {
@@ -532,16 +494,11 @@ function ChatPageInner() {
       handlers.workspaceDisabledHint = t("workspace.requiresRunning");
       handlers.onOpenFiles = openFileList;
     }
-    if (canTerminal) {
-      handlers.onOpenTerminal = openTerminalTab;
-    }
     return handlers;
   }, [
     agentChatReady,
-    canTerminal,
     handleOpenBrowserTab,
     openFileList,
-    openTerminalTab,
     openWorkspaceTab,
     sharedExpertViewer,
     t,
@@ -709,22 +666,13 @@ function ChatPageInner() {
   // Subset for the chat-side *pickers* (`@` button popover, `@` mention menu).
   // Only running experts — picking a stopped one would dispatch into an
   // unloaded harness and silently fail.
-  // Bridge sessions: only peers on the same connection (local ask_agent
-  // cannot reach them; peer ask_agent cannot reach local experts).
-  const chatAgentOptionsPickable = useMemo(() => {
-    let list = selectEnabledExperts(agents, null, { pinActive: false }).filter(
-      (item) => !isTeamAgent(item),
-    );
-    if (activeAgent?.bridge && activeAgent.bridge_connection_id) {
-      const cid = activeAgent.bridge_connection_id;
-      list = list.filter(
-        (item) => item.bridge && item.bridge_connection_id === cid,
-      );
-    } else {
-      list = list.filter((item) => !item.bridge);
-    }
-    return list.map(projectChatAgentOption);
-  }, [agents, activeAgent?.bridge, activeAgent?.bridge_connection_id]);
+  const chatAgentOptionsPickable = useMemo(
+    () =>
+      selectEnabledExperts(agents, null)
+        .filter((agent) => !isTeamAgent(agent))
+        .map(projectChatAgentOption),
+    [agents],
+  );
   const teamExpertOptions = useMemo(() => {
     if (!isTeamChat) return chatAgentOptionsPickable;
     const ids = new Set(activeAgent?.member_ids ?? []);
@@ -747,6 +695,7 @@ function ChatPageInner() {
   );
 
   const { handleSend } = useChatSend({
+    currentUserId: user?.id ?? null,
     resolvedAgentId,
     activeThreadId,
     sessions,
@@ -1056,7 +1005,17 @@ function ChatPageInner() {
     (policy: HitlSessionPolicy) => {
       const pending = findAutoResumableApproval(policy, messages);
       handleHitlPolicyChange(policy, { persist: !pending });
-      if (!pending) return;
+      if (!pending) {
+        if (isCompanyDesktop() && activeThreadId && isStreaming) {
+          void window.__octopRuntime
+            ?.setHitlPolicy?.({
+              thread_id: activeThreadId,
+              hitl_policy: policy,
+            })
+            .catch((e: unknown) => antMessage.error(String(e)));
+        }
+        return;
+      }
       if (activeThreadId) {
         autoResumedApprovalRef.current = `${activeThreadId}:${pending.messageId}`;
       }
@@ -1068,11 +1027,11 @@ function ChatPageInner() {
         pending.pendingId,
       );
     },
-    [handleHitlPolicyChange, messages, resumeHitl, activeThreadId],
+    [handleHitlPolicyChange, messages, resumeHitl, activeThreadId, isStreaming],
   );
 
   useEffect(() => {
-    if (isStreaming || !activeThreadId) return;
+    if (isCompanyDesktop() || isStreaming || !activeThreadId) return;
     const sessionPolicy = parseHitlSessionPolicy(composerSession?.hitlPolicy);
     const threadId = activeThreadId;
     // A pause can be projected twice. Wait until the latest card is the one
@@ -1373,7 +1332,6 @@ function ChatPageInner() {
       isSidebarResizing={isSidebarResizing}
       sidebarElRef={sidebarElRef}
       agents={sidebarAgents}
-      historyAgents={historyAgents}
       sessions={sessions}
       activeThreadId={activeThreadId}
       resolvedAgentId={resolvedAgentId}
@@ -1759,24 +1717,6 @@ function ChatPageInner() {
                       </span>
                     </Tooltip>
                   )}
-                  {canTerminal && (
-                    <Tooltip
-                      title={t("chat.openTerminal", "打开终端")}
-                      mouseEnterDelay={0.35}
-                      placement="left"
-                    >
-                      <span className={styles.chatFloatBtnWrap}>
-                        <button
-                          type="button"
-                          className={styles.terminalFloatBtn}
-                          onClick={toggleTerminalPanel}
-                          aria-label={t("chat.openTerminal", "打开终端")}
-                        >
-                          <Terminal size={20} strokeWidth={2.1} />
-                        </button>
-                      </span>
-                    </Tooltip>
-                  )}
                   {trajectoryEnabled && (
                     <Tooltip
                       title={
@@ -2034,7 +1974,6 @@ function ChatPageInner() {
             onCloseTab={closeDockTab}
             onOpenFile={openFileAt}
             browserEnvironment={browserEnvironment}
-            bridgeConnectionId={bridgeConnectionId}
             threadId={activeThreadId}
             isStreamingTurn={isStreaming}
             onModeChange={handleDockModeChange}

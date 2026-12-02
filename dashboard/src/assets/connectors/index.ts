@@ -1,56 +1,30 @@
 import tencentArdot from "./tencent-ardot.png";
-import baiduMap from "./baidu-map.png";
-import ctripWendao from "./ctrip-wendao.png";
-import didi from "./didi.svg";
-import dida365 from "./dida365.png";
 import dify from "./dify.svg";
 import agentlyCli from "./agently-cli.png";
 import feishuCli from "./feishu-cli.png";
-import fliggy from "./fliggy.png";
-import meituanTravel from "./meituan-travel.png";
 import notion from "./notion.png";
-import openalex from "./openalex.svg";
 import qcc from "./qcc.png";
 import qqMail from "./qq-mail.png";
-import qqMusic from "./qq-music.png";
 import tencentDocs from "./tencent-docs.png";
-import tencentIma from "./tencent-ima.png";
 import tencentMeeting from "./tencent-meeting.png";
-import tencentNews from "./tencent-news.png";
 import tencentLexiang from "./tencent-lexiang.png";
-import tencentWeiyun from "./tencent-weiyun.png";
-import wechatReading from "./wechat-reading.png";
 import wecomCli from "./wecom-cli.png";
 import weknora from "./weknora.svg";
-import youdaoNote from "./youdao-note.png";
 import yuandian from "./yuandian.png";
 
 export const CONNECTOR_LOGOS: Record<string, string> = {
   "tencent-ardot": tencentArdot,
   "tencent-docs": tencentDocs,
-  "baidu-map": baiduMap,
   "qq-mail": qqMail,
-  "qq-music": qqMusic,
-  fliggy,
-  "ctrip-wendao": ctripWendao,
-  didi,
-  "meituan-travel": meituanTravel,
   yuandian,
-  "tencent-ima": tencentIma,
   "agently-cli": agentlyCli,
   "feishu-cli": feishuCli,
   "wecom-cli": wecomCli,
   "tencent-lexiang": tencentLexiang,
   "tencent-meeting": tencentMeeting,
   notion,
-  openalex,
   qcc,
-  dida365: dida365,
   dify,
-  "tencent-news": tencentNews,
-  "wechat-reading": wechatReading,
-  "youdao-note": youdaoNote,
-  "tencent-weiyun": tencentWeiyun,
   weknora,
 };
 

@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from octop.infra.gateway.process.message_keys import COMPOSER_CTX_KEY
+from octop.engine import COMPOSER_CTX_KEY
 from octop.infra.gateway.steer.types import (
     GATEWAY_REJECT_REASONS,
     HITL_PARK_TTL_SECONDS,

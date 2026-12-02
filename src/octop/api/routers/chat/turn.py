@@ -19,6 +19,7 @@ from octop_gateway.models import (
 from octop.api.common.agent import require_agent_row
 from octop.api.common.validators import validate_chat_mcp_servers, validate_chat_skills
 from octop.api.routers.chat.models import ChatTurnBody
+from octop.infra.backend.isolation import require_personal_server_execution
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.media.attachment_hints import (
     inbound_attachments_from_parts,
@@ -234,6 +235,7 @@ async def prepare_dashboard_turn(
     turn: ChatTurnBody,
 ) -> PreparedDashboardTurn:
     """Validate MCP/skills, resolve thread, return data for gateway enqueue."""
+    require_personal_server_execution(getattr(server, "config", None))
     shards = getattr(server, "runtime_shards", None)
     async with shards.activity(user.id, agent_id) if shards is not None else nullcontext():
         return await _prepare_dashboard_turn(server, agent_id=agent_id, user=user, turn=turn)

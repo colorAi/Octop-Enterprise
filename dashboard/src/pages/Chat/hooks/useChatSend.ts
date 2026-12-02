@@ -8,7 +8,12 @@ import {
   syncSessionHitlPolicy,
   type Session,
 } from "./useSessions";
-import type { HitlSessionPolicy } from "../utils/hitlSessionPolicy";
+import {
+  readDesktopHitlPolicy,
+  saveDesktopHitlPolicy,
+  type HitlSessionPolicy,
+} from "../utils/hitlSessionPolicy";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
 import * as chatStore from "./chatStore";
 import { EMPTY_CHAT_SESSION_KEY, PENDING_THREAD_ID } from "../constants";
 import { clipThreadTitle } from "../utils/threadTitle";
@@ -23,6 +28,7 @@ import {
 import { parseSkillSlugsInText } from "../utils/skillSlash";
 
 interface UseChatSendParams {
+  currentUserId: number | null;
   resolvedAgentId: string | null | undefined;
   activeThreadId: string | null;
   sessions: Session[];
@@ -83,6 +89,7 @@ export type ChatSendOverrides = {
 };
 
 export function useChatSend({
+  currentUserId,
   resolvedAgentId,
   activeThreadId,
   sessions,
@@ -130,7 +137,12 @@ export function useChatSend({
       };
 
       const mode = overrides?.conversationMode ?? conversationMode;
-      const policy = overrides?.hitlPolicy ?? hitlPolicy;
+      const policy =
+        isCompanyDesktop() &&
+        overrides?.threadId &&
+        overrides.threadId !== activeThreadId
+          ? readDesktopHitlPolicy(currentUserId, overrides.threadId)
+          : overrides?.hitlPolicy ?? hitlPolicy;
       const selectedDevice =
         overrides?.device !== undefined ? overrides.device : device;
       if (
@@ -236,7 +248,11 @@ export function useChatSend({
         // name lookup in maybeRenameNewThread always misses here. A freshly
         // created thread has no title yet — rename it straight away.
         if (!hadMessages) renameSession(tid, deriveThreadTitle(trimmed));
-        if (policy) syncSessionHitlPolicy(tid, policy);
+        if (policy) {
+          if (isCompanyDesktop())
+            saveDesktopHitlPolicy(currentUserId, tid, policy);
+          else syncSessionHitlPolicy(tid, policy);
+        }
         chatStore.sendTurn(
           tid,
           trimmed,
@@ -261,6 +277,7 @@ export function useChatSend({
     },
     [
       activeThreadId,
+      currentUserId,
       sessions,
       messagesLength,
       sendMessage,

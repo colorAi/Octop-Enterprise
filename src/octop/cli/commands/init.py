@@ -30,7 +30,7 @@ import click
     "--force",
     is_flag=True,
     default=False,
-    help="Wipe existing ~/.octop contents before bootstrapping.",
+    help="Reserved for SQLite test fixtures. Enterprise installations require a new directory.",
 )
 @click.option(
     "--yes",
@@ -47,9 +47,14 @@ def init(
     non_interactive: bool,
 ) -> None:
     """Bootstrap an Octop server (~/.octop dir, DB migrations, first admin)."""
-    from octop.config import load_config
+    from octop.config import initialize_config_file, load_config
     from octop.infra.agents.plugins.manager import PluginManager
-    from octop.infra.db.factory import open_database
+    from octop.infra.db.factory import (
+        POSTGRESQL_REQUIRED_MESSAGE,
+        assert_postgresql_control_plane,
+        open_database,
+    )
+    from octop.infra.db.installation import FRESH_INSTALL_REQUIRED
     from octop.infra.db.migrate import run_migrations
     from octop.infra.db.repos.users import UserRepo
     from octop.infra.errors import OctopError
@@ -60,10 +65,19 @@ def init(
     paths = PathLayout.from_env()
     home = paths.root
 
+    if home.exists():
+        apply_env_file(env_file_path(paths.root))
+    config = load_config(paths.config, write_defaults=False)
+    try:
+        assert_postgresql_control_plane(config.database)
+    except ValueError as exc:
+        raise click.ClickException(POSTGRESQL_REQUIRED_MESSAGE) from exc
+    if config.database.is_postgresql and force:
+        raise click.ClickException(FRESH_INSTALL_REQUIRED)
     # Sidecar files (octop-login.txt, NAS share metadata) must not block first
     # bootstrap. Only an existing control-plane DB counts as an install.
     has_db = (home / "octop.db").is_file()
-    if home.exists() and any(home.iterdir()):
+    if config.database.is_sqlite and home.exists() and any(home.iterdir()):
         if has_db and not force:
             click.echo(
                 f"error: {home} already exists and is not empty. Use --force to reset.",
@@ -81,13 +95,17 @@ def init(
                     raise SystemExit(1)
             shutil.rmtree(home)
 
-    paths.ensure_root()
-    PluginManager(plugins_dir=paths.plugins_dir, config_path=paths.config).seed_bundled()
-    apply_env_file(env_file_path(paths.root))
-    config = load_config(paths.config)
     db = open_database(config, paths)
     try:
-        run_migrations(db)
+        try:
+            run_migrations(db)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        if config.database.is_postgresql and UserRepo(db).count():
+            raise click.ClickException("Administrator setup has already been completed.")
+        paths.ensure_root()
+        initialize_config_file(paths.config)
+        PluginManager(plugins_dir=paths.plugins_dir, config_path=paths.config).seed_bundled()
 
         username = admin_username
         password = admin_password

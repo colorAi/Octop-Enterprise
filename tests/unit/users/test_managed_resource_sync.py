@@ -458,7 +458,6 @@ async def test_alternate_workspace_mutations_and_manager_mutators_are_protected(
         (manager.persist_tools_disabled, set()),
         (manager.persist_plugin_tools_config, {}),
         (manager.persist_skill_package_ids, []),
-        (manager.apply_persona_mbti, "INTJ"),
     ]:
         with pytest.raises(OctopError, match="managed_resource_read_only"):
             await method(aid, arg)

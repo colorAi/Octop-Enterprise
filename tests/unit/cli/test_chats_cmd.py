@@ -3,12 +3,62 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import click
 import pytest
 from click.testing import CliRunner
 
 from octop.cli.main import cli
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["chats", "send", "hello", "--agent", "expert"],
+        ["chats", "repl", "--agent", "expert"],
+        ["agent", "start", "expert"],
+        ["agent", "stop", "expert"],
+        ["agent", "reload", "expert"],
+    ],
+)
+def test_personal_cli_returns_desktop_guidance_before_starting_server(
+    command, tmp_path, monkeypatch
+):
+    from octop.infra.server import OctopServer
+
+    monkeypatch.setenv("OCTOP_HOME", str(tmp_path))
+    (tmp_path / "config.json").write_text('{"database":{"driver":"postgresql"}}', encoding="utf-8")
+    start = AsyncMock(side_effect=AssertionError("CLI started a server"))
+    monkeypatch.setattr(OctopServer, "start", start)
+    monkeypatch.setattr("octop.cli.support.acting.resolve_cli_acting_user_id", lambda *_: 1)
+    result = CliRunner().invoke(cli, command)
+    start.assert_not_awaited()
+    assert result.exit_code == 1
+    assert "desktop" in result.output.lower() or "桌面" in result.output
+
+
+def test_retired_acp_command_is_unavailable() -> None:
+    result = CliRunner().invoke(cli, ["acp", "--agent", "expert"])
+    assert result.exit_code == 2
+    assert "No such command 'acp'" in result.output
+
+
+def test_embedded_chat_refuses_database_bound_enterprise_server_before_binding():
+    from octop.cli.repl.runtime import CliChatSession
+    from octop.config import DatabaseConfig, OctopConfig
+    from octop.infra.errors import ErrorCode, OctopError
+
+    gateway = SimpleNamespace(cli_hub=Mock())
+    server = SimpleNamespace(
+        config=OctopConfig(database=DatabaseConfig(driver="postgresql")),
+        app_runtime=SimpleNamespace(gateway=gateway),
+    )
+    with pytest.raises(OctopError) as error:
+        CliChatSession(server, user_id=1)
+    assert error.value.code == ErrorCode.PERSONAL_EXPERT_DESKTOP_ONLY
+    gateway.cli_hub.register.assert_not_called()
 
 
 def test_chats_group_help_lists_all_subcommands() -> None:

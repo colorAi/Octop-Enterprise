@@ -25,6 +25,7 @@ from octop.infra.agents.experts.catalog import (
 from octop.infra.agents.settings.profile import welcome_from_row
 from octop.infra.agents.teams import is_team_agent
 from octop.infra.agents.teams.welcome import team_host_welcome_payload
+from octop.infra.backend.isolation import require_personal_server_execution
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.hitl.coordinator import (
     HitlChannelCoordinator,
@@ -262,6 +263,7 @@ async def resume_hitl(
     server: Any = Depends(get_server),
 ) -> StreamingResponse:
     """Resume a paused human-in-the-loop tool approval and stream subsequent chunks."""
+    require_personal_server_execution(getattr(server, "config", None))
     assert_agent_access(server, agent_id, user)
     processor = server.app_runtime.gateway.processor
     hitl_coordinator = processor.hitl_coordinator
@@ -329,6 +331,8 @@ async def polish_prompt(
 ) -> dict[str, str]:
     """One-shot prompt refinement without touching thread history."""
     from langchain_core.messages import HumanMessage, SystemMessage  # noqa: PLC0415
+
+    require_personal_server_execution(getattr(server, "config", None))
 
     assert_agent_access(server, agent_id, user)
 

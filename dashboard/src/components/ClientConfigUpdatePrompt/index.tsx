@@ -1,11 +1,12 @@
 import { App } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   clientConfigApi,
   type ClientConfigStatus,
 } from "../../api/modules/clientConfig";
 import { isCompanyDesktop } from "../../api/desktopRuntime";
+import { DESKTOP_WORKSPACE_READY } from "../../api/desktopWorkspace";
 import { useCurrentUser, useSetCurrentUser } from "../../hooks/useCurrentUser";
 import { hasActiveChatWork } from "../../pages/Chat/hooks/chatStore";
 import { parseApiError } from "../../utils/apiError";
@@ -17,12 +18,22 @@ import {
 } from "../../utils/clientConfigUpdate";
 import styles from "./index.module.less";
 
+function subscribeToDesktopReady(onReady: () => void) {
+  window.addEventListener(DESKTOP_WORKSPACE_READY, onReady);
+  return () => window.removeEventListener(DESKTOP_WORKSPACE_READY, onReady);
+}
+
 /** Refresh company settings inside the running app; never install or restart. */
 export default function ClientConfigUpdatePrompt() {
   const user = useCurrentUser();
   const setUser = useSetCurrentUser();
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const runtime = useSyncExternalStore(
+    subscribeToDesktopReady,
+    () => window.__octopRuntime,
+  );
+  const waitingForDesktop = isCompanyDesktop() && !runtime;
   const [notice, setNotice] = useState<ClientConfigStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const applying = useRef(false);
@@ -123,7 +134,12 @@ export default function ClientConfigUpdatePrompt() {
   if (!notice || !user || notice.user_id !== user.id) return null;
 
   const apply = async () => {
-    if (applying.current || activeScope.current !== user.id) return;
+    if (
+      applying.current ||
+      waitingForDesktop ||
+      activeScope.current !== user.id
+    )
+      return;
     const ready = () => !hasActiveChatWork() && prepareClientConfigRefresh();
     if (!ready()) {
       message.info(t("clientConfig.busy"));
@@ -133,12 +149,11 @@ export default function ClientConfigUpdatePrompt() {
     setBusy(true);
     try {
       if (isCompanyDesktop()) {
-        if (!window.__octopRuntime)
-          throw new Error("native status unavailable");
-        const runtime = window.__octopRuntime;
-        const status = runtime.refreshStatus
-          ? await runtime.refreshStatus()
-          : await runtime.status();
+        const currentRuntime = window.__octopRuntime;
+        if (!currentRuntime) return;
+        const status = currentRuntime.refreshStatus
+          ? await currentRuntime.refreshStatus()
+          : await currentRuntime.status();
         if (activeScope.current !== user.id) return;
         // The legacy field also contains completed tasks and restored receipts.
         // Those survive app restarts but do not represent work in progress.
@@ -209,10 +224,16 @@ export default function ClientConfigUpdatePrompt() {
       <button
         type="button"
         className={styles.primary}
-        disabled={busy}
+        disabled={busy || waitingForDesktop}
         onClick={() => void apply()}
       >
-        {t(busy ? "clientConfig.applying" : "clientConfig.apply")}
+        {t(
+          waitingForDesktop
+            ? "clientConfig.waitingForDesktop"
+            : busy
+            ? "clientConfig.applying"
+            : "clientConfig.apply",
+        )}
       </button>
       <button
         type="button"

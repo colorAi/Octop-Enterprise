@@ -187,3 +187,37 @@ async def test_cancel_during_log_setup_stops_the_already_started_process(tmp_pat
         for process in spawned:
             if process.returncode is None:
                 await backend.stop_process(process)
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_process_stop_is_retried_and_reported(tmp_path, monkeypatch):
+    import octop.infra.company_runtime.local as local
+
+    backend = ProjectBackend(tmp_path, tmp_path / "state", lambda event: None, tool_path="")
+    process = type("Process", (), {"pid": 12345, "returncode": None})()
+    entered = asyncio.Event()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_shell", AsyncMock(return_value=process))
+    monkeypatch.setattr(backend, "stop_process", AsyncMock(side_effect=PermissionError))
+    monkeypatch.setattr(os, "killpg", lambda *_: None, raising=False)
+    original = local.offload
+
+    async def pause_setup(fn, *args, **kwargs):
+        if getattr(fn, "__name__", "") == "mkdir":
+            entered.set()
+            await asyncio.Event().wait()
+        return await original(fn, *args, **kwargs)
+
+    monkeypatch.setattr(local, "offload", pause_setup)
+    task = asyncio.create_task(backend.aexecute("test"))
+    await asyncio.wait_for(entered.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process in backend.processes
+    with pytest.raises(RuntimeError, match="local_tool_stop_unconfirmed"):
+        await backend.shutdown()
+    assert backend.stop_process.await_count == 2
+    backend.stop_process.side_effect = None
+    await backend.shutdown()
+    assert not backend.processes

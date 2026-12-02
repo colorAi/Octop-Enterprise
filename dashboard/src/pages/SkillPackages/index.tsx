@@ -92,9 +92,14 @@ type PackageFormValues = {
 };
 
 const EMPTY_SKILL = "---\nname: \ndescription: \n---\n\n";
-const SKILL_URL_PREFIXES = [
+const PUBLIC_SKILL_URL_PREFIXES = [
   "https://skills.sh/",
   "https://clawhub.ai/",
+  "https://skillsmp.com/",
+  "https://github.com/",
+];
+const ENTERPRISE_SKILL_URL_PREFIXES = [
+  "https://skills.sh/",
   "https://skillsmp.com/",
   "https://github.com/",
 ];
@@ -166,6 +171,7 @@ export default function SkillPackagesPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"list" | "detail">("list");
   const [user, setUser] = useState<OctopUser | null>(null);
+  const canUseMarket = Boolean(user?.public_skillhub_enabled);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -619,12 +625,16 @@ export default function SkillPackagesPage() {
               onClick: openCreatePackage,
               icon: <Plus size={14} />,
             }}
-            secondaryAction={{
-              label: t("skillPackages.fromSkillHub"),
-              onClick: () => setSkillsetHubOpen(true),
-              icon: <Store size={14} />,
-              type: "default",
-            }}
+            secondaryAction={
+              canUseMarket
+                ? {
+                    label: t("skillPackages.fromSkillHub"),
+                    onClick: () => setSkillsetHubOpen(true),
+                    icon: <Store size={14} />,
+                    type: "default",
+                  }
+                : undefined
+            }
           />
         </div>
       ) : (
@@ -665,13 +675,15 @@ export default function SkillPackagesPage() {
                 >
                   {t("skillPackages.createPackage")}
                 </Button>
-                <Tooltip title={t("skillPackages.fromSkillHub")}>
-                  <Button
-                    icon={<Store size={15} />}
-                    aria-label={t("skillPackages.fromSkillHub")}
-                    onClick={() => setSkillsetHubOpen(true)}
-                  />
-                </Tooltip>
+                {canUseMarket ? (
+                  <Tooltip title={t("skillPackages.fromSkillHub")}>
+                    <Button
+                      icon={<Store size={15} />}
+                      aria-label={t("skillPackages.fromSkillHub")}
+                      onClick={() => setSkillsetHubOpen(true)}
+                    />
+                  </Tooltip>
+                ) : null}
               </div>
               {loading && packages.length === 0 ? (
                 <div className={styles.centered}>
@@ -895,14 +907,16 @@ export default function SkillPackagesPage() {
                         </Tooltip>
                         {canMutate ? (
                           <>
-                            <button
-                              type="button"
-                              className={skillStyles.toolbarBtn}
-                              onClick={() => setHubOpen(true)}
-                            >
-                              <Store size={14} />
-                              {t("skills.tencentSkillHub")}
-                            </button>
+                            {canUseMarket ? (
+                              <button
+                                type="button"
+                                className={skillStyles.toolbarBtn}
+                                onClick={() => setHubOpen(true)}
+                              >
+                                <Store size={14} />
+                                {t("skills.tencentSkillHub")}
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className={skillStyles.toolbarBtn}
@@ -1038,29 +1052,35 @@ export default function SkillPackagesPage() {
         onClose={() => setImportModalOpen(false)}
         onImportUrl={confirmImport}
         onImportZip={confirmImportZip}
-        urlPrefixes={SKILL_URL_PREFIXES}
+        urlPrefixes={
+          canUseMarket
+            ? PUBLIC_SKILL_URL_PREFIXES
+            : ENTERPRISE_SKILL_URL_PREFIXES
+        }
       />
 
-      <SkillsetFromHubDrawer
-        open={skillsetHubOpen}
-        onClose={() => setSkillsetHubOpen(false)}
-        onCreated={async (pkg) => {
-          await loadPackages({ silent: true });
-          setSelected(pkg);
-          setSelectedId(pkg.id);
-          if (isMobile) setMobilePane("detail");
-          setSkillsetHubOpen(false);
-          message.success(t("skillPackages.created"));
-          if (pkg.skipped_skills && pkg.skipped_skills.length > 0) {
-            message.warning(
-              t("skillPackages.importedWithSkipped", {
-                count: pkg.skipped_skills.length,
-                skills: pkg.skipped_skills.join(", "),
-              }),
-            );
-          }
-        }}
-      />
+      {canUseMarket ? (
+        <SkillsetFromHubDrawer
+          open={skillsetHubOpen}
+          onClose={() => setSkillsetHubOpen(false)}
+          onCreated={async (pkg) => {
+            await loadPackages({ silent: true });
+            setSelected(pkg);
+            setSelectedId(pkg.id);
+            if (isMobile) setMobilePane("detail");
+            setSkillsetHubOpen(false);
+            message.success(t("skillPackages.created"));
+            if (pkg.skipped_skills && pkg.skipped_skills.length > 0) {
+              message.warning(
+                t("skillPackages.importedWithSkipped", {
+                  count: pkg.skipped_skills.length,
+                  skills: pkg.skipped_skills.join(", "),
+                }),
+              );
+            }
+          }}
+        />
+      ) : null}
 
       <SkillDrawer
         open={drawerOpen}
@@ -1086,7 +1106,7 @@ export default function SkillPackagesPage() {
 
       <Drawer
         title={t("skills.tencentSkillHub")}
-        open={hubOpen}
+        open={canUseMarket && hubOpen}
         onClose={() => setHubOpen(false)}
         width={860}
         destroyOnHidden

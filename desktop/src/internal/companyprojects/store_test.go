@@ -26,6 +26,40 @@ func registerTest(t *testing.T, s *Store, path string) Project {
 	return p
 }
 
+func TestApprovedTimerRemainsOnItsProjectAcrossRestartAndRevocation(t *testing.T) {
+	store := openTestStore(t)
+	project := registerTest(t, store, t.TempDir())
+	approval := Schedule{CronID: "daily", BindingID: "binding", ProjectID: project.ID, AgentID: "expert", Prompt: "Summarize the report"}
+	if err := store.ApproveSchedule(approval); err != nil {
+		t.Fatal(err)
+	}
+	registerTest(t, store, t.TempDir())
+	reopened, err := Open(store.filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := DueSchedule{CronID: "daily", BindingID: "binding", TaskID: "sjob_abc", ThreadID: "timer_binding"}
+	local, err := reopened.ScheduledTask(due)
+	if err != nil || local.ProjectID != project.ID || local.Prompt != approval.Prompt {
+		t.Fatal(local, err)
+	}
+	due.BindingID = "other"
+	if _, err = reopened.ScheduledTask(due); err == nil {
+		t.Fatal("stale approval accepted")
+	}
+	due.BindingID = "binding"
+	if err = reopened.Update(project.ID, "", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.ScheduledTask(due); err == nil {
+		t.Fatal("revoked project executed")
+	}
+	registerTest(t, reopened, project.Path)
+	if _, err = reopened.ScheduledTask(due); err == nil {
+		t.Fatal("old timer revived after a new folder grant")
+	}
+}
+
 func TestSelectionDoesNotRebindConversations(t *testing.T) {
 	s := openTestStore(t)
 	a := registerTest(t, s, t.TempDir())
@@ -102,6 +136,55 @@ func TestSeparateAccountsDoNotShareSelection(t *testing.T) {
 	}
 }
 
+func importLegacyReceipt(s *Store, thread, path string) (Project, error) {
+	err := s.MigrateLegacyReceipts(map[string]TaskReceipt{thread: {Thread: thread, Path: path}}, "")
+	catalog := s.Snapshot()
+	return catalog.Projects[catalog.Threads[thread]], err
+}
+
+func TestLegacyGrantRespectsLaterDecisionsOnOverlappingProjects(t *testing.T) {
+	for _, decision := range []string{"revoke", "hide", "relocate"} {
+		t.Run(decision, func(t *testing.T) {
+			store := openTestStore(t)
+			root := t.TempDir()
+			old := filepath.Join(root, "previous")
+			child := filepath.Join(old, "job")
+			sibling := filepath.Join(root, "other")
+			for _, path := range []string{child, sibling} {
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := registerTest(t, store, old)
+			var err error
+			if decision == "relocate" {
+				_, err = store.Relocate(p.ID, t.TempDir())
+			} else {
+				err = store.Update(p.ID, "", decision == "hide", decision == "revoke")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipts := map[string]TaskReceipt{
+				"child":   {Thread: "child", Path: child},
+				"sibling": {Thread: "sibling", Path: sibling},
+				"root":    {Thread: "root", Path: root},
+			}
+			if err := store.MigrateLegacyReceipts(receipts, root); err != nil {
+				t.Fatal(err)
+			}
+			for _, thread := range []string{"child", "root"} {
+				if _, err := store.ForThread(thread); err == nil {
+					t.Fatalf("old consent granted access to %s", thread)
+				}
+			}
+			if _, err := store.ForThread("sibling"); err != nil {
+				t.Fatal("independent project lost its original consent", err)
+			}
+		})
+	}
+}
+
 func TestLegacyImportPreservesExactDirectoryWithoutAuthorization(t *testing.T) {
 	s := openTestStore(t)
 	parent := t.TempDir()
@@ -113,11 +196,11 @@ func TestLegacyImportPreservesExactDirectoryWithoutAuthorization(t *testing.T) {
 	if err := os.WriteFile(file, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.ImportLegacy("old", root)
+	p, err := importLegacyReceipt(s, "old", root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.ImportLegacy("old", root)
+	again, err := importLegacyReceipt(s, "old", root)
 	if err != nil || !reflect.DeepEqual(p, again) {
 		t.Fatal("migration not idempotent", err)
 	}
@@ -136,13 +219,13 @@ func TestLegacyImportPreservesExactDirectoryWithoutAuthorization(t *testing.T) {
 		t.Fatal("migration changed user file", err)
 	}
 	missing := filepath.Join(parent, "removed")
-	if _, err := s.ImportLegacy("missing", missing); err != nil {
+	if _, err := importLegacyReceipt(s, "missing", missing); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatal("migration created missing folder")
 	}
-	if _, err := s.ImportLegacy("old", parent); err == nil {
+	if _, err := importLegacyReceipt(s, "old", parent); err == nil {
 		t.Fatal("migration rebound to global parent")
 	}
 }
@@ -238,7 +321,7 @@ func TestRelocationKeepsProjectIdentityAndLegacyReceipts(t *testing.T) {
 	if moved.ID != p.ID || moved.Revision <= p.Revision || moved.Path == p.Path {
 		t.Fatal(moved)
 	}
-	if _, err = s.ImportLegacy("legacy", original); err != nil {
+	if _, err = importLegacyReceipt(s, "legacy", original); err != nil {
 		t.Fatal("legacy receipt lost after explicit relocation", err)
 	}
 	reloaded, err := Open(s.filename)

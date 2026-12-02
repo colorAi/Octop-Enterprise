@@ -16,6 +16,7 @@ from octop.infra.gateway.process.usage_record import UsageTracker, record_turn_u
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.history.projection import TurnHistoryTracker, message_inputs
 from octop.infra.knowledge.default_open import stamp_turn_knowledge_config
+from octop.infra.utils.asyncio import offload
 from octop.infra.utils.llm_text import strip_thinking
 from octop.infra.utils.locale import resolve_user_locale
 from octop.infra.utils.turn_failure import log_failed_tool_results
@@ -94,12 +95,18 @@ class CronDeliveryService:
         """Retarget projection and locale lookups after a control-plane swap."""
         self._repos = repos
 
-    async def deliver(self, command: CronDeliveryCommand) -> None:
+    async def deliver(self, command: CronDeliveryCommand) -> str | None:
         """Run one delivery under the target channel session lock."""
+        desktop = getattr(getattr(self._repos, "db", None), "dialect", None) == "postgresql"
+        if desktop and command.task_type == "agent":
+            await offload(
+                self._repos.cron_repo.desktop.enqueue, command.cron_id, command.scheduled_at
+            )
+            return "desktop"
         execution = getattr(self._agent_manager, "execution", None)
-        if execution is not None and execution.should_submit is True:
+        if not desktop and execution is not None and execution.should_submit is True:
             await execution.cron(command)
-            return
+            return None
 
         async def _locked() -> None:
             session = await prepare_cron_session(self._gateway, command)
@@ -127,6 +134,7 @@ class CronDeliveryService:
             )
         else:
             await self._gateway.run_in_session(command.agent_id, command.session_key, _locked)
+        return None
 
     async def _deliver_text(
         self,
@@ -159,9 +167,12 @@ class CronDeliveryService:
                     id=f"cron:{delivery_id}:assistant",
                 ),
             ]
-            harness = self._agent_manager.get_agent(command.agent_id)
-            appended = await harness.aappend_messages(session.thread_id, canonical)
-            projected = message_inputs(appended, dedupe_missing_ids=True)
+            if getattr(getattr(self._repos, "db", None), "dialect", None) == "postgresql":
+                projected = message_inputs(canonical, dedupe_missing_ids=True)
+            else:
+                harness = self._agent_manager.get_agent(command.agent_id)
+                appended = await harness.aappend_messages(session.thread_id, canonical)
+                projected = message_inputs(appended, dedupe_missing_ids=True)
 
         self._project_best_effort(session.thread_id, projected)
         await self._gateway.push_session_text(

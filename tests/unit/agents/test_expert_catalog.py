@@ -63,9 +63,7 @@ def test_resolve_expert_icon_url_uses_scene_for_skillhub() -> None:
         )
         == "/experts/avatars/scene-healthcare.svg"
     )
-    assert resolve_expert_icon_url("stock-assistant", None) == (
-        "/experts/avatars/stock-assistant.svg"
-    )
+    assert resolve_expert_icon_url("ops-engineer", None) == ("/experts/avatars/ops-engineer.svg")
     assert resolve_expert_icon_url(
         "external",
         "https://cdn.example.com/a.png",
@@ -82,7 +80,7 @@ def test_bundled_avatar_ids_discovered_from_public_dir() -> None:
     avatars = bundled_avatars_dir()
     assert avatars is not None
     discovered = discover_bundled_avatar_ids(avatars)
-    assert "stock-assistant" in discovered
+    assert "ops-engineer" in discovered
     assert "scene-healthcare" in discovered
     assert discovered == _BUNDLED_AVATAR_IDS
     # Empty / missing dir falls back without crashing.

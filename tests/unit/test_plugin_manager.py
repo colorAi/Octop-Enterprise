@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -62,6 +64,37 @@ def test_global_disable(tmp_path: Path) -> None:
     mgr.install_path(_FIXTURE, force=True)
     loaded = mgr.load_installed(install_deps=False)
     assert loaded == []
+
+
+def test_retired_bundle_skips_loading_and_preserves_custom_plugins(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from octop.infra.agents.plugins import seed
+
+    installed = tmp_path / "plugins"
+    old = installed / "tetris"
+    shutil.copytree(_FIXTURE, old)
+    shutil.copytree(_FIXTURE, installed / "echo-tool")
+    manifest = old / "plugin.yaml"
+    manifest.write_text(manifest.read_text().replace("echo-tool", "tetris"), encoding="utf-8")
+    files = [p.read_bytes().replace(b"\r\n", b"\n") for p in (manifest, old / "main.py")]
+    digest = hashlib.sha256(b"\0".join(files)).hexdigest()
+    monkeypatch.setattr(seed, "_RETIRED_BUNDLED_DIGESTS", {"tetris": digest}, raising=False)
+    config = tmp_path / "config.json"
+    config.write_text('{"plugins":{"tetris":{"enabled":true}}}', encoding="utf-8")
+    manager = PluginManager(plugins_dir=installed, config_path=config)
+    assert {p.manifest.id for p in manager.load_installed(install_deps=False)} == {"echo-tool"}
+    assert not manager.load_missing()
+    assert "tetris" not in {p["id"] for p in manager.list_installed()}
+    assert (old / "main.py").is_file()
+    assert manager.plugin_dir("tetris") is None
+    # A local implementation with the same ID and manifest keeps working.
+    with (old / "main.py").open("a", encoding="utf-8") as entry:
+        entry.write("\n# Enterprise customization\n")
+    assert [p.manifest.id for p in manager.load_missing()] == ["tetris"]
+    (old / "main.py").unlink()
+    (old / "main.py").mkdir()
+    assert {p.manifest.id for p in manager.load_installed(install_deps=False)} == {"echo-tool"}
 
 
 def test_set_enabled_roundtrip(tmp_path: Path) -> None:

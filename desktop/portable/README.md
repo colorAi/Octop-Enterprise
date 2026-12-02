@@ -67,7 +67,9 @@ bash desktop/portable/vendor-wheels.sh          # 按当前 uv.lock 预取 wheel
 OCTOP_GREEN_OFFLINE=1 bash desktop/portable/package.sh
 ```
 
-离线缓存必须来自**当前分支**的 `uv.lock`，不要复用旧分叉的 wheel 目录。
+构建机需装好 uv 和 CPython 3.12，并用 `bootstrap-runtime.sh` 准备目标解释器。依赖缓存对应当前分支的 `uv.lock`，其中 `build/` 存放构建本仓库 wheel 所需的构建机依赖。
+
+企业精简模式需要给预取和打包两条命令都加上 `--client-only`。它使用独立的 `wheels/client/<plat>/`，生成 `release/client/Octop-client-runtime-<plat>-<version>.zip`。
 
 ### macOS Intel（`darwin-amd64`）注意
 

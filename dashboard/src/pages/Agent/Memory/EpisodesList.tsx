@@ -1,8 +1,7 @@
 /**
  * EpisodesList.tsx — emotional diary timeline grouped by date with a detail drawer.
  *
- * Episodes do not participate in normal conversation recall; they feed proactive
- * care and weekly/monthly summaries. The timeline groups by date and shows a
+ * The timeline groups entries by date and shows a
  * compact intensity bar while hiding raw IDs.
  */
 

@@ -1,4 +1,4 @@
-name: octop-enterprise
+name: octop-enterprise-${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
 x-hardening: &hardening
   restart: unless-stopped
   cap_drop: [ALL]
@@ -8,15 +8,20 @@ x-hardening: &hardening
     options: {max-size: 10m, max-file: '3'}
 services:
   postgres:
+    entrypoint: ["/bin/sh", "/octop-postgres-entrypoint.sh"]
+    command: ["postgres"]
     image: postgres:17.11-bookworm
     restart: unless-stopped
     environment:
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
+      PGDATA: /var/lib/postgresql/data/pgdata
       POSTGRES_USER: octop_bootstrap
       POSTGRES_PASSWORD: ${OCTOP_PG_BOOTSTRAP_PASSWORD:?Run prepare.py}
       OCTOP_APP_PASSWORD: ${OCTOP_APP_PASSWORD:?Run prepare.py}
       IM_APP_PASSWORD: ${IM_APP_PASSWORD:?Run prepare.py}
     volumes:
       - ${OCTOP_DATA_ROOT:?Set absolute data directory}/postgres:/var/lib/postgresql/data
+      - ./postgres-entrypoint.sh:/octop-postgres-entrypoint.sh:ro
       - ./init-databases.sh:/docker-entrypoint-initdb.d/10-databases.sh:ro
     networks: [internal]
     healthcheck:
@@ -27,8 +32,12 @@ services:
   communication:
     <<: *hardening
     image: ${OCTOP_IM_IMAGE:-octop-im:source}
-    build: {context: ../../services/communication}
+    build:
+      context: ../../services/communication
+      args:
+        GOPROXY: ${GOPROXY:-}
     environment:
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_IM_DATABASE_URL: postgresql://im_app:${IM_APP_PASSWORD}@postgres:5432/octop_im?sslmode=disable
       OCTOP_IM_MEDIA_ROOT: /data/media
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
@@ -51,26 +60,32 @@ services:
         APP_IMAGE: ${OCTOP_BASE_IMAGE:-octop:source}
     init: true
     user: '1000:1000'
-    group_add: ['${OCTOP_DOCKER_GID:?Set Docker socket group id}']
+    entrypoint: ["/bin/sh", "/octop-ingress-entrypoint.sh"]
+    command: ["octop", "run", "--host", "0.0.0.0", "--port", "8088"]
     ports: ['${OCTOP_BIND_ADDRESS:-127.0.0.1}:${OCTOP_PORT:-8088}:8088']
     environment:
       HOME: /data
       OCTOP_HOME: /data/.octop
+      OCTOP_INSTALLATION_ID: ${OCTOP_INSTALLATION_ID:?Run prepare.py for a new 1.1 installation}
       OCTOP_DATABASE_URL: postgresql://octop_app:${OCTOP_APP_PASSWORD}@postgres:5432/octop?sslmode=disable
       OCTOP_DEVICE_CHANNEL_ENABLED: 'true'
       OCTOP_COMPANY_RUNTIME_ENABLED: 'true'
       OCTOP_IM_URL: http://communication:8090
       OCTOP_IM_IDENTITY_KEY_FILE: /run/secrets/im_identity
-      OCTOP_AGENT_ISOLATION: docker
-      OCTOP_SANDBOX_IMAGE: ${OCTOP_APP_IMAGE:-octop-enterprise:source}
-      OCTOP_SANDBOX_HOST_DATA_DIR: ${OCTOP_DATA_ROOT}/app
+      OCTOP_SANDBOX_MCP_URL: ${OCTOP_SANDBOX_MCP_URL:-}
+      OCTOP_SANDBOX_MCP_TOKEN: ${OCTOP_SANDBOX_MCP_TOKEN:-}
       OCTOP_MEDIA_HTTP_ORIGINS: ${OCTOP_MEDIA_HTTP_ORIGINS:-}
       OCTOP_DEFAULT_TIMEZONE: ${OCTOP_DEFAULT_TIMEZONE:-Asia/Shanghai}
+      OCTOP_ENABLE_PUBLIC_SKILLHUB: ${OCTOP_ENABLE_PUBLIC_SKILLHUB:-}
+      OCTOP_PUBLISHED_ADDRESS: ${OCTOP_BIND_ADDRESS:-127.0.0.1}
+      OCTOP_PROXY_GATEWAY: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.1
+      OCTOP_INGRESS_PROXY_IP: ${OCTOP_INGRESS_PROXY_IP:-}
+      FORWARDED_ALLOW_IPS: ${OCTOP_FORWARDED_ALLOW_IPS:-}
     secrets: [im_identity]
     volumes:
+      - ./ingress-entrypoint.sh:/octop-ingress-entrypoint.sh:ro
       - ${OCTOP_DATA_ROOT}/app:/data/.octop
-      - ${OCTOP_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-    networks: [default, internal]
+    networks: [proxy, internal]
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:
@@ -82,6 +97,12 @@ services:
     pids_limit: 512
     mem_limit: 2g
 networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.0/24
+          gateway: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.1
+          ip_range: ${OCTOP_PROXY_NET_PREFIX:-172.30.240}.128/25
   internal: {internal: true}
 secrets:
   im_identity: {file: '${OCTOP_DATA_ROOT}/secrets/im_identity'}

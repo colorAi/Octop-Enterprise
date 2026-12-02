@@ -2,8 +2,7 @@
 
 from typing import Any
 
-from langchain.agents.middleware import AgentMiddleware
-
+from octop.engine import EngineMiddleware
 from octop.infra.users.capabilities import CAPABILITIES
 
 # Harness 1.0.3 emits this whenever local media credentials are absent. Company
@@ -15,12 +14,20 @@ _LOCAL_MEDIA_UNCONFIGURED = (
 )
 
 
-class CompanyCapabilitiesMiddleware(AgentMiddleware):
+class CompanyCapabilitiesMiddleware(EngineMiddleware):
     def __init__(self, *, capabilities: dict[str, bool]) -> None:
         self.capabilities = capabilities
 
     async def awrap_model_call(self, request: Any, handler: Any) -> Any:
-        tools = [item[4] for item in CAPABILITIES.values() if self.capabilities.get(item[0], False)]
+        visible = {
+            (t.get("name") if isinstance(t, dict) else getattr(t, "name", ""))
+            for t in (getattr(request, "tools", None) or ())
+        }
+        tools = [
+            item[4]
+            for item in CAPABILITIES.values()
+            if self.capabilities.get(item[0], False) and (not visible or item[4] in visible)
+        ]
         instruction = (
             " Company service tools assigned to this employee: "
             + (", ".join(tools) or "none")

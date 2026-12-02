@@ -17,6 +17,7 @@ from pathlib import PurePosixPath
 from types import SimpleNamespace
 from typing import Any, TypedDict, cast
 
+from octop.infra.backend.isolation import isolation_enabled
 from octop.infra.company_runtime.skills import store_asset
 from octop.infra.db.repos.employee_resources import UNASSIGNED
 from octop.infra.db.repos.expert_assignments import AssignmentConflict
@@ -198,6 +199,7 @@ class EmployeeResources:
             welcome_payload_from_manifest_data,
         )
         from octop.infra.agents.settings.runtime_limits import agent_runtime_values
+        from octop.infra.agents.settings.tool_catalog import normalize_tools_disabled
         from octop.infra.group_experts.policy import source_tool_policy
         from octop.infra.utils.immutable_files import store_object
 
@@ -229,14 +231,16 @@ class EmployeeResources:
                 avatar = {"sha256": digest, "media_type": media_type}
         fields = {name: getattr(row, name) for name in DEFINITION_FIELDS}
         fields["icon_url"] = public_portrait_icon_url(row.icon_url)
+        config = json.loads(row.config_json or "{}")
         return {
             "fields": fields,
             "files": files,
             "presentation": presentation,
             "avatar": avatar,
             "source_row_id": row.id,
-            "runtime_settings": agent_runtime_values(json.loads(row.config_json or "{}")),
-            "group_tool_policy": source_tool_policy(json.loads(row.config_json or "{}")),
+            "runtime_settings": agent_runtime_values(config),
+            "tools_disabled": normalize_tools_disabled(config.get("tools_disabled")),
+            "group_tool_policy": source_tool_policy(config),
             "group_tool_revision": await self._read(
                 self.services.group_expert_repo.tool_revision, row.agent_id, row.id
             ),
@@ -277,7 +281,7 @@ class EmployeeResources:
         fields = definition["fields"]
         profile = {
             key: fields[key]
-            for key in ("icon", "icon_name", "icon_url", "color", "template_name", "persona_mbti")
+            for key in ("icon", "icon_name", "icon_url", "color", "template_name")
             if key in fields
         }
         if avatar := definition.get("avatar"):
@@ -528,7 +532,10 @@ class EmployeeResources:
             ):
                 continue
             agent_id = mapping["instance_agent_id"]
-            if getattr(self.registry, "runtime_shards", None) is not None:
+            if (
+                getattr(self.registry, "runtime_shards", None) is not None
+                or isolation_enabled(getattr(self.server, "config", None)) is True
+            ):
                 async with self._prepare_locks.setdefault(agent_id, asyncio.Lock()):
                     await self.authorize(user_id, agent_id)
                     definition = await self.definition(mapping["source_agent_id"])
@@ -958,15 +965,16 @@ class EmployeeResources:
                 ):
                     continue
                 value = await agent.workspace.adownload_bytes(path)
-                if value is not None:
-                    total += len(value)
-                    if (
-                        len(value) > 64 * 1024 * 1024
-                        or total > self.max_bundle_bytes
-                        or len(items) >= 20000
-                    ):
-                        raise denied("expert_skills_too_large")
-                    items.append((relative, value))
+                if value is None:
+                    raise denied("resource_source_unavailable", 409)
+                total += len(value)
+                if (
+                    len(value) > 64 * 1024 * 1024
+                    or total > self.max_bundle_bytes
+                    or len(items) >= 20000
+                ):
+                    raise denied("expert_skills_too_large")
+                items.append((relative, value))
             return items
 
     async def snapshot(self, user_id: int, agent_id: str) -> dict[str, Any] | None:

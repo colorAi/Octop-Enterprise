@@ -21,9 +21,7 @@ def test_all_registry_attrs_are_click_commands() -> None:
         )
 
 
-def test_acp_help_loads() -> None:
-    """Regression for #486: registry must point at acp_cmd, not missing attr acp."""
-    runner = CliRunner()
-    result = runner.invoke(cli, ["acp", "--help"])
-    assert result.exit_code == 0, result.output or result.exception
-    assert "ACP" in result.output or "acp" in result.output.lower()
+def test_retired_acp_command_is_unavailable() -> None:
+    result = CliRunner().invoke(cli, ["acp", "--help"])
+    assert result.exit_code == 2
+    assert "No such command" in result.output

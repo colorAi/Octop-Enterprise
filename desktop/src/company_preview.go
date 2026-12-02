@@ -195,5 +195,5 @@ func (a *App) runtimePreviewScopeCurrent(nonce, base, workspace string, epoch ui
 			}
 		}
 	}
-	return a.workspacePath == workspace && a.workspaceGrant != nil
+	return a.legacyWorkspaceAllowed() && a.workspacePath == workspace
 }

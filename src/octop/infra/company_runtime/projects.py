@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any, cast
 
 from octop.infra.company_runtime.service import CompanyRuntimeService, denied
 from octop.infra.db.repos.company_runtime import RuntimeConflict
+from octop.infra.db.repos.desktop_cron import DesktopCronRepo
 from octop.infra.utils.asyncio import offload
 
 PROJECT_FIELDS = ("project_id", "name", "created_at", "updated_at")
@@ -33,6 +34,50 @@ class CompanyProjectService:
         except RuntimeConflict as exc:
             raise denied(str(exc), 403) from exc
         return {key: row[key] for key in PROJECT_FIELDS}
+
+    @property
+    def schedules(self) -> DesktopCronRepo:
+        if self.runtime.services.repos.db.dialect != "postgresql":
+            raise denied("desktop_schedules_unavailable", 404)
+        return cast(DesktopCronRepo, self.runtime.services.cron_repo.desktop)
+
+    async def bind_schedule(
+        self,
+        job: str,
+        project: str,
+        agent: str,
+        prompt: str,
+        trigger: str,
+        model: str | None,
+        fresh: bool,
+        approval_id: str,
+    ) -> str:
+        await self.runtime.authorize(agent)
+        try:
+            return await offload(
+                self.schedules.bind,
+                job,
+                self.owner,
+                agent,
+                project,
+                self.installation,
+                prompt,
+                trigger,
+                model,
+                fresh,
+                approval_id,
+            )
+        except RuntimeConflict as exc:
+            raise denied(str(exc), 409) from exc
+
+    async def pending_schedules(self) -> list[dict[str, Any]]:
+        return await offload(self.schedules.pending, self.owner, self.installation)
+
+    async def revoke_schedule(self, job: str, binding: str) -> None:
+        await offload(self.schedules.revoke, job, self.owner, self.installation, binding)
+
+    async def report_schedule(self, task: str, status: str) -> None:
+        await offload(self.schedules.report, self.owner, self.installation, task, status)
 
     async def list(self, limit: int, offset: int) -> dict[str, Any]:
         rows = await offload(self.repo.list_projects, self.owner, limit + 1, offset)

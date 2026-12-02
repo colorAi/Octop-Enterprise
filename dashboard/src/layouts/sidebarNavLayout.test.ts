@@ -26,7 +26,7 @@ const limitedUser = {
 } as OctopUser;
 
 function catalog() {
-  return buildNavSections(adminUser, { mobileEnabled: true });
+  return buildNavSections(adminUser);
 }
 
 describe("sidebarNavLayout", () => {
@@ -45,7 +45,6 @@ describe("sidebarNavLayout", () => {
     const editor = editorFromCatalog(sections, null);
     expect(editor.ungrouped).toEqual([
       "contacts",
-      "chat",
       "experts",
       "tasks",
       "token-usage",
@@ -90,10 +89,7 @@ describe("sidebarNavLayout", () => {
       "settings",
       "control",
     ]);
-    expect(applied[0]?.items.map((item) => item.key)).toEqual([
-      "contacts",
-      "chat",
-    ]);
+    expect(applied[0]?.items.map((item) => item.key)).toEqual(["contacts"]);
     expect(applied[1]?.title).toBe("配置");
     expect(applied[1]?.items.map((item) => item.key)).toEqual([
       "personalization",
@@ -108,7 +104,6 @@ describe("sidebarNavLayout", () => {
     });
     expect(editor.ungrouped).toEqual([
       "contacts",
-      "chat",
       "experts",
       "tasks",
       "token-usage",
@@ -137,14 +132,13 @@ describe("sidebarNavLayout", () => {
         { key: "tasks" },
         { key: "token-usage" },
         { key: "personalization", group: "settings" },
-        { key: "bridge", hidden: true },
       ],
     };
     const permissions = ["contacts", "experts", "tasks", "token_usage"];
     const before = buildNavSections({ ...limitedUser, permissions });
     const after = buildNavSections({
       ...limitedUser,
-      permissions: [...permissions, "browser", "channels"],
+      permissions: [...permissions, "browser", "connectors"],
     });
     expect(
       sectionsFromLayout(before, layout).flatMap((section) =>
@@ -156,36 +150,40 @@ describe("sidebarNavLayout", () => {
       displayed
         .find((section) => section.id === "settings")
         ?.items.map((item) => item.key),
-    ).toEqual(["personalization", "channels"]);
+    ).toEqual(["personalization", "connectors"]);
     expect(
       displayed
         .find((section) => section.id === "control")
         ?.items.map((item) => item.key),
     ).toEqual(["workbench"]);
-    expect(
-      displayed.flatMap((section) => section.items.map((item) => item.key)),
-    ).not.toContain("bridge");
     // Revoking access still removes entries even if a saved placement remains.
     const saved = layoutFromEditor(editorFromCatalog(after, layout));
     expect(
       sectionsFromLayout(before, saved).flatMap((section) =>
         section.items.map((item) => item.key),
       ),
-    ).not.toContain("channels");
+    ).not.toContain("connectors");
   });
 
   it("moves a deleted group's items to the front of the ungrouped list", () => {
     const editor = editorFromCatalog(catalog(), null);
     const next = deleteGroup(editor, "settings");
     expect(next.groups.map((group) => group.id)).toEqual(["control", "admin"]);
-    expect(next.ungrouped.slice(0, 2)).toEqual(["personalization", "channels"]);
-    expect(next.ungrouped).toContain("chat");
+    expect(next.ungrouped.slice(0, 2)).toEqual([
+      "personalization",
+      "connectors",
+    ]);
+    expect(next.ungrouped).toContain("experts");
   });
 
   it("places an item before another and can hide it", () => {
     const editor = editorFromCatalog(catalog(), null);
-    const moved = placeItem(editor, "tasks", { kind: "ungrouped" }, "chat");
-    expect(moved.ungrouped.slice(0, 3)).toEqual(["contacts", "tasks", "chat"]);
+    const moved = placeItem(editor, "tasks", { kind: "ungrouped" }, "experts");
+    expect(moved.ungrouped.slice(0, 3)).toEqual([
+      "contacts",
+      "tasks",
+      "experts",
+    ]);
     const hidden = placeItem(moved, "tasks", { kind: "hidden" }, null);
     expect(hidden.ungrouped).not.toContain("tasks");
     expect(hidden.hidden).toContain("tasks");
@@ -196,7 +194,7 @@ describe("sidebarNavLayout", () => {
   });
 
   it("omits nav items and built-in groups the user cannot access", () => {
-    const sections = buildNavSections(limitedUser, { mobileEnabled: false });
+    const sections = buildNavSections(limitedUser);
     const editor = editorFromCatalog(sections, {
       groups: [
         { id: "settings" },
@@ -206,7 +204,7 @@ describe("sidebarNavLayout", () => {
       items: [
         { key: "chat" },
         { key: "admin-users", group: "admin" },
-        { key: "channels", group: "settings" },
+        { key: "connectors", group: "settings" },
         { key: "personalization", group: "settings" },
       ],
     });
@@ -216,8 +214,8 @@ describe("sidebarNavLayout", () => {
       ...editor.hidden,
     ];
     expect(shown).not.toContain("admin-users");
-    expect(shown).not.toContain("channels");
-    expect(shown).toContain("chat");
+    expect(shown).not.toContain("connectors");
+    expect(shown).not.toContain("chat");
     expect(shown).toContain("personalization");
     expect(
       visibleEditorGroups(editor, sections).map((group) => group.id),
@@ -240,7 +238,6 @@ it("keeps the retired messages menu out and respects explicitly hidden company e
   const old = { groups: [], items: [{ key: "chat" }] };
   expect(editorFromCatalog(catalog(), old).ungrouped).toEqual([
     "contacts",
-    "chat",
     "experts",
     "tasks",
     "token-usage",

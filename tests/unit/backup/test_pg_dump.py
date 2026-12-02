@@ -67,15 +67,12 @@ def test_real_postgres_restore_rolls_back_on_error(tmp_path: Path):
 @pytest.mark.parametrize(
     ("archive_version", "include_chats", "fail_migration", "preserve_users"),
     [
-        (36, False, False, False),
+        (37, False, False, False),
+        (37, True, False, False),
+        (37, False, True, False),
+        (37, False, False, True),
         (36, True, False, False),
         (32, False, False, False),
-        (33, False, False, False),
-        (34, False, False, False),
-        (35, False, False, False),
-        (35, True, False, False),
-        (35, False, True, False),
-        (36, False, False, True),
     ],
 )
 def test_real_postgres_company_archive_relations(
@@ -105,7 +102,8 @@ def test_real_postgres_company_archive_relations(
     params = conninfo_to_dict(admin_url)
     params["dbname"] = name
     dsn = make_conninfo(**params)
-    pool = PostgresPool(dsn)
+    paths = PathLayout(tmp_path / "data")
+    pool = PostgresPool(dsn, installation_home=paths.root)
     try:
         migrations = migrate._discover("postgresql")
         with monkeypatch.context() as patch:
@@ -115,7 +113,6 @@ def test_real_postgres_company_archive_relations(
                 lambda _: [(v, p) for v, p in migrations if v <= archive_version],
             )
             migrate.run_migrations(pool)
-        paths = PathLayout(tmp_path)
         paths.config.write_text('{"label": "archive"}', encoding="utf-8")
         services = build_shared_services(db=pool, paths=paths, config=OctopConfig())
         owner = services.user_repo.create(username="employee", role="user")
@@ -176,6 +173,14 @@ def test_real_postgres_company_archive_relations(
                 archive, paths=paths, pool=pool, db_config=config, preserve_users=preserve_users
             )
 
+        if archive_version < migrate._max_discovered_version("postgresql"):
+            with pytest.raises(OctopError) as refused:
+                restore()
+            assert refused.value.code.value == "BACKUP_SCHEMA_INCOMPATIBLE"
+            assert services.user_repo.get(extra_user) is not None
+            assert repo.task("task")["status"] == "completed"
+            assert paths.config.read_text(encoding="utf-8") == '{"label": "current"}'
+            return
         if fail_migration:
 
             def refuse(_pool):
@@ -190,7 +195,7 @@ def test_real_postgres_company_archive_relations(
             assert repo.task("task")["status"] == "completed"
             assert paths.config.read_text(encoding="utf-8") == '{"label": "current"}'
         else:
-            assert restore()["schema_version"] == 36
+            assert restore()["schema_version"] == migrate._max_discovered_version("postgresql")
             if preserve_users:
                 retained = services.user_repo.get(extra_user)
                 assert retained is not None
@@ -204,7 +209,7 @@ def test_real_postgres_company_archive_relations(
             else:
                 assert services.user_repo.get(extra_user) is None
             assert paths.config.read_text(encoding="utf-8") == '{"label": "archive"}'
-        assert migrate._current_version(pool) == 36
+        assert migrate._current_version(pool) == 37
         assert repo.task("task")["status"] == ("running" if include_chats else "completed")
         assert len(repo.events("task")) == 1
         assert repo.checkpoint("thread", "", None) == {"saved": True, "pending_writes": ["write"]}

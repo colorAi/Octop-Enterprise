@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from octop.api.deps import current_user, get_server
+from octop.api.deps import current_user, get_server, require_legacy_workspace
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
 from octop.infra.users.resource_policy import (
@@ -45,7 +45,7 @@ from octop.infra.utils.host_dirs import (
     running_in_container,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_legacy_workspace)])
 
 
 def _user_workspace_root(server: Any, user: User) -> str | None:

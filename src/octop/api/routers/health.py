@@ -21,12 +21,14 @@ async def health(server: Any = Depends(get_server)) -> dict[str, Any]:
     agents = (
         len(server.app_runtime.agent_registry.list_rows()) if server.app_runtime is not None else 0
     )
+    cfg = server.services.config if server.services is not None else getattr(server, "config", None)
     return {
         "ok": True,
         "started_at": server._started_at,
         "db": bound,
         "users_loaded": users,
         "agents_running": agents,
+        "public_skillhub_enabled": bool(getattr(cfg, "enable_public_skillhub", False)),
     }
 
 

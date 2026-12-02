@@ -11,13 +11,11 @@ import {
   uploadCommunicationImage,
   waitForCommunicationUpload,
 } from "../../api/modules/communication";
-import { uploadFile } from "../../api/modules/upload";
 import { octopThreadsApi } from "../../api/modules/octopThreads";
 import type { ChatAttachment } from "../Chat/hooks/useChat";
 import type { SendMessage } from "../../api/types/communication";
 import { newClientMessageId } from "../../utils/communicationId";
 import {
-  agentAttachmentAccessUrl,
   needsAuthBlobFetch,
   workspacePathFromAccessUrl,
 } from "../../utils/toolMediaBlocks";
@@ -321,14 +319,17 @@ export class ForwardDelivery {
     return result;
   }
   private async toAgent(target: ForwardTarget): Promise<ForwardResult> {
+    if (!isCompanyDesktop())
+      throw new CommunicationError(
+        "personal_expert_desktop_only",
+        403,
+        false,
+        "personal_expert_desktop_only",
+      );
     const agent = target.agent!;
     const content = await this.loadContent();
-    const native = isCompanyDesktop();
     const total = content.attachments.length + content.localArtifacts.length;
-    if (
-      (!native && content.localArtifacts.length) ||
-      (native && total && !requireDesktopRuntime().importAttachment)
-    )
+    if (total && !requireDesktopRuntime().importAttachment)
       throw new CommunicationError(
         "local_transfer_unavailable",
         409,
@@ -343,79 +344,57 @@ export class ForwardDelivery {
     }
     let text = content.text;
     let attachments = this.agentAttachments.get(target.id);
-    if (native) {
-      const runtime = requireDesktopRuntime();
-      attachments ??= [];
-      this.agentAttachments.set(target.id, attachments);
-      for (let i = attachments.length; i < total; i++) {
-        this.active();
-        let input: Parameters<NonNullable<typeof runtime.importAttachment>>[0];
-        if (i < content.attachments.length) {
-          const attachment = content.attachments[i];
-          const url = new URL(attachment.url, window.location.origin);
-          const match =
-            url.origin === window.location.origin &&
-            /^\/api\/im\/media\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-          const asset = match ? match[1] : await this.companyAsset(i, content);
-          input = {
-            asset_id: asset,
-            filename: attachment.filename,
-            thread_id: thread,
-            token: getAuthToken(),
-          };
-        } else {
-          const file = content.localArtifacts[i - content.attachments.length];
-          input = {
-            path: file.path,
-            sha256: file.sha256,
-            thread_id: thread,
-            token: getAuthToken(),
-          };
-        }
-        this.active();
-        const file = await runtime.importAttachment!(input);
-        this.active();
-        const source = content.attachments[i];
-        const filename = source?.filename || file.path.split(/[\\/]/).pop();
-        attachments.push({
-          url: "",
-          filename,
-          mediaType: source?.mediaType,
-          workspacePath: file.path,
-          kind: inferKindFromNameAndMime(
-            source?.mediaType,
-            filename,
-            source?.kind,
-          ),
-          localFile: file,
-        });
-      }
-      const paths = attachments.map((attachment) => attachment.localFile!.path);
-      if (paths.length)
-        text = [text, ...paths.map((path) => `[file: ${path}]`)]
-          .filter(Boolean)
-          .join("\n\n");
-    } else {
-      attachments ??= [];
-      this.agentAttachments.set(target.id, attachments);
-      for (let i = attachments.length; i < content.attachments.length; i++) {
+    const runtime = requireDesktopRuntime();
+    attachments ??= [];
+    this.agentAttachments.set(target.id, attachments);
+    for (let i = attachments.length; i < total; i++) {
+      this.active();
+      let input: Parameters<NonNullable<typeof runtime.importAttachment>>[0];
+      if (i < content.attachments.length) {
         const attachment = content.attachments[i];
-        const file = await attachmentFile(attachment, this.signal);
-        this.active();
-        const stored = await uploadFile(target.id, file);
-        this.active();
-        attachments.push({
-          url:
-            stored.access_url ||
-            stored.url ||
-            agentAttachmentAccessUrl(target.id, stored.path, stored.media_type),
-          workspacePath: stored.path || stored.workspace_path,
-          filename: stored.filename,
-          mediaType: stored.media_type,
-          kind: inferKindFromNameAndMime(stored.media_type, stored.filename),
-        });
+        const url = new URL(attachment.url, window.location.origin);
+        const match =
+          url.origin === window.location.origin &&
+          /^\/api\/im\/media\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+        const asset = match ? match[1] : await this.companyAsset(i, content);
+        input = {
+          asset_id: asset,
+          filename: attachment.filename,
+          thread_id: thread,
+          token: getAuthToken(),
+        };
+      } else {
+        const file = content.localArtifacts[i - content.attachments.length];
+        input = {
+          path: file.path,
+          sha256: file.sha256,
+          thread_id: thread,
+          token: getAuthToken(),
+        };
       }
+      this.active();
+      const file = await runtime.importAttachment!(input);
+      this.active();
+      const source = content.attachments[i];
+      const filename = source?.filename || file.path.split(/[\\/]/).pop();
+      attachments.push({
+        url: "",
+        filename,
+        mediaType: source?.mediaType,
+        workspacePath: file.path,
+        kind: inferKindFromNameAndMime(
+          source?.mediaType,
+          filename,
+          source?.kind,
+        ),
+        localFile: file,
+      });
     }
+    const paths = attachments.map((attachment) => attachment.localFile!.path);
+    if (paths.length)
+      text = [text, ...paths.map((path) => `[file: ${path}]`)]
+        .filter(Boolean)
+        .join("\n\n");
     this.active();
     const store = await import("../Chat/hooks/chatStore");
     this.active();

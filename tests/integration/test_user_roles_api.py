@@ -5,6 +5,25 @@ from __future__ import annotations
 from tests.support.auth import TEST_PASSWORD, bearer, login
 
 
+async def test_edit_role_with_retired_permissions(env):
+    from octop.infra.db.repos.user_roles import UserRoleRepo
+
+    c, server, auth = env
+    repo = UserRoleRepo(server.services.db)
+    old_keys = ["browser", "desktop", "mobile", "tls", "update"]
+    role = repo.create(user_role_name="Legacy", description=None, permissions=old_keys, policies=[])
+    rows = (await c.get("/api/users/roles", headers=auth)).json()
+    assert next(r for r in rows if r["user_role_id"] == role.user_role_id)["permissions"] == [
+        "browser"
+    ]
+    path = f"/api/users/roles/{role.user_role_id}"
+    response = await c.patch(
+        path, headers=auth, json={"description": "edited", "permissions": old_keys}
+    )
+    assert response.status_code == 200, response.text
+    assert repo.get(role.user_role_id).permissions == ["browser"]
+
+
 async def test_builtin_roles_invite_reads_role_at_redeem(env):
     c, _srv, auth = env
     listed = await c.get("/api/users/roles", headers=auth)
@@ -15,7 +34,7 @@ async def test_builtin_roles_invite_reads_role_at_redeem(env):
     assert by_id["admin"]["policies"] == []
     assert by_id["admin"]["system_role"] == "admin"
     assert by_id["user"]["deletable"] is False
-    assert "channels" in by_id["user"]["permissions"]
+    assert "connectors" in by_id["user"]["permissions"]
     assert by_id["user"]["policies"] == []
 
     denied = await c.delete("/api/users/roles/admin", headers=auth)
@@ -63,7 +82,7 @@ async def test_builtin_roles_invite_reads_role_at_redeem(env):
         headers=auth,
         json={
             "user_role_name": "分析",
-            "permissions": ["desktop"],
+            "permissions": ["connectors"],
             "policies": [{"name": "token_quota", "value": "5"}],
         },
     )
@@ -154,7 +173,7 @@ async def test_role_patch_without_policies_keeps_existing_policies(env):
     patched = await c.patch(
         f"/api/users/roles/{role_id}",
         headers=auth,
-        json={"permissions": ["desktop"]},
+        json={"permissions": ["connectors"]},
     )
     assert patched.status_code == 200, patched.text
     names = {item["name"]: item["value"] for item in patched.json()["policies"]}

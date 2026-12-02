@@ -58,16 +58,12 @@ def test_categories_match_nav_groups() -> None:
     for p in PERMISSIONS.values():
         assert p.category in allowed
     assert {k for k, p in PERMISSIONS.items() if p.category == "settings"} == {
-        "channels",
         "connectors",
         "skill_packages",
         "knowledge_bases",
     }
     assert {k for k, p in PERMISSIONS.items() if p.category == "control"} == {
-        "terminal",
         "browser",
-        "desktop",
-        "mobile",
         "messaging",
         "groups_create",
         "contacts",

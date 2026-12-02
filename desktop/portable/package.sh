@@ -17,7 +17,8 @@
 #     start.sh / start.bat
 #     README.txt
 #
-# Public filename is Octop-portable-<plat>-<version>.zip (see portable_zip_basename).
+# The standalone ZIP is Octop-portable-<plat>-<version>.zip.
+# --client-only writes release/client/Octop-client-runtime-<plat>-<version>.zip.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -26,6 +27,9 @@ source "${REPO_ROOT}/desktop/portable/_common.sh"
 
 TEMPLATES="${REPO_ROOT}/desktop/portable/templates"
 require_uv
+if [[ "${OCTOP_GREEN_OFFLINE:-0}" == "1" ]]; then
+  export UV_OFFLINE=1
+fi
 
 build_octop_wheel() {
   local wheel_dir="$1"
@@ -37,7 +41,16 @@ build_octop_wheel() {
     echo "  Run: make build-frontend" >&2
   fi
   echo "[package] building octop wheel → ${wheel_dir}" >&2
-  uv build --wheel --out-dir "$wheel_dir" "$REPO_ROOT" >&2
+  if [[ "${OCTOP_GREEN_OFFLINE:-0}" == "1" ]]; then
+    local build_links=(--find-links "$wheel_dir")
+    if [[ -d "${wheel_dir}/build" ]]; then
+      build_links+=(--find-links "${wheel_dir}/build")
+    fi
+    uv build --wheel --python 3.12 --offline --no-index "${build_links[@]}" \
+      --out-dir "$wheel_dir" "$REPO_ROOT" >&2
+  else
+    uv build --wheel --out-dir "$wheel_dir" "$REPO_ROOT" >&2
+  fi
   local whl
   whl="$(ls -1 "${wheel_dir}"/octop-*.whl 2>/dev/null | sort | tail -1 || true)"
   if [[ -z "$whl" ]]; then
@@ -82,10 +95,17 @@ fix_windows_pywin32() {
 
 assemble_one() {
   local plat="$1"
+  local client_only="${2:-0}"
+  if [[ "$client_only" -eq 1 ]]; then
+    use_client_build_dirs
+  fi
   local runtime="${GREEN_RUNTIMES}/${plat}"
   local wheel_dir="${GREEN_WHEELS}/${plat}"
   local staging="${GREEN_RELEASE}/Octop-${plat}"
   local zip_path="${GREEN_RELEASE}/$(portable_zip_basename "$plat")"
+  if [[ "$client_only" -eq 1 ]]; then
+    zip_path="${GREEN_RELEASE}/Octop-client-runtime-${plat}-$(octop_version).zip"
+  fi
   local pyplat
 
   if ! pyplat="$(uv_platform "$plat")"; then
@@ -104,8 +124,17 @@ assemble_one() {
   octop_whl="$(build_octop_wheel "$wheel_dir")"
 
   local req_file="${GREEN_ROOT}/requirements-${plat}.txt"
-  echo "[package] ${plat}: exporting frozen deps → ${req_file}" >&2
-  uv export --project "$REPO_ROOT" --frozen --no-dev --no-emit-project --no-hashes -o "$req_file" >/dev/null
+  local constraints_file=""
+  if [[ "$client_only" -eq 1 ]]; then
+    req_file="${REPO_ROOT}/desktop/portable/requirements-client.txt"
+    constraints_file="${GREEN_ROOT}/constraints-${plat}.txt"
+    echo "[package] ${plat}: exporting uv.lock constraints → ${constraints_file}" >&2
+    uv export --project "$REPO_ROOT" --frozen --no-dev --no-emit-project --no-hashes --extra local-embedding -o "$constraints_file" >/dev/null
+    echo "[package] ${plat}: client-only requirements → ${req_file}" >&2
+  else
+    echo "[package] ${plat}: exporting frozen deps → ${req_file}" >&2
+    uv export --project "$REPO_ROOT" --frozen --no-dev --no-emit-project --no-hashes -o "$req_file" >/dev/null
+  fi
 
   # Platform-specific pins / exclusions (see write_green_overrides in _common.sh).
   local override_file=""
@@ -128,6 +157,9 @@ assemble_one() {
     # Homebrew OpenSSL and breaks portable zips on machines without brew.
     --only-binary cryptography
   )
+  if [[ -n "$constraints_file" ]]; then
+    common_args+=( --constraints "$constraints_file" )
+  fi
   if [[ -n "$override_file" ]]; then
     common_args+=( --overrides "$override_file" )
   fi
@@ -172,13 +204,8 @@ assemble_one() {
   fi
 
   if [[ "${OCTOP_GREEN_OFFLINE:-0}" == "1" ]]; then
-    if ! wheel_cache_usable "$wheel_dir"; then
-      echo "[package] OCTOP_GREEN_OFFLINE=1 but wheels cache incomplete: ${wheel_dir}" >&2
-      echo "  Run: bash desktop/portable/vendor-wheels.sh ${plat}" >&2
-      exit 1
-    fi
     echo "[package] ${plat}: offline install from ${wheel_dir}"
-    offline_args+=( --no-index --find-links "$wheel_dir" )
+    offline_args+=( --offline --no-index --find-links "$wheel_dir" )
   elif wheel_cache_usable "$wheel_dir"; then
     echo "[package] ${plat}: install preferring local wheels (+ PyPI fallback)"
     offline_args+=( --find-links "$wheel_dir" )
@@ -229,11 +256,11 @@ assemble_one() {
     exit "$status"
   fi
 
-  cp "${TEMPLATES}/start.sh" "${staging}/start.sh"
-  cp "${TEMPLATES}/start.bat" "${staging}/start.bat"
   cp "${TEMPLATES}/launch.py" "${staging}/launch.py"
-  cp "${TEMPLATES}/README.txt" "${staging}/README.txt"
-  chmod +x "${staging}/start.sh"
+  if [[ "$client_only" -eq 0 ]]; then
+    cp "${TEMPLATES}/start.sh" "${TEMPLATES}/start.bat" "${TEMPLATES}/README.txt" "$staging/"
+    chmod +x "${staging}/start.sh"
+  fi
 
   # Windows: pywin32 DLLs must be findable next to python.exe (or on PATH).
   # --target installs leave them under packages/pywin32_system32 only.
@@ -245,6 +272,22 @@ assemble_one() {
 
   # macOS: reject Homebrew-linked native extensions before zipping.
   verify_no_homebrew_dylibs "${staging}/packages" "$plat"
+
+  if [[ "$client_only" -eq 1 ]]; then
+    local prune_py=""
+    if [[ "$plat" == "$host" ]]; then
+      prune_py="$(runtime_python "${staging}/runtime")"
+    elif command -v python3 >/dev/null 2>&1; then
+      prune_py="python3"
+    elif command -v python >/dev/null 2>&1; then
+      prune_py="python"
+    else
+      echo "[package] need python3 or python to prune non-client packages" >&2
+      exit 1
+    fi
+    echo "[package] ${plat}: pruning non-client packages" >&2
+    "$prune_py" "${REPO_ROOT}/desktop/portable/prune_client_packages.py" "${staging}/packages"
+  fi
 
   {
     echo "platform=${plat}"
@@ -282,7 +325,20 @@ assemble_one() {
 }
 
 main() {
-  local plat="${1:-}"
+  local client_only=0
+  local plat=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --client-only)
+        client_only=1
+        shift
+        ;;
+      *)
+        plat="$1"
+        shift
+        ;;
+    esac
+  done
   if [[ -z "$plat" ]]; then
     plat="$(host_plat)"
   fi
@@ -290,7 +346,7 @@ main() {
     echo "unknown platform: $plat (known: ${ALL_PLATS[*]})" >&2
     exit 1
   fi
-  assemble_one "$plat"
+  assemble_one "$plat" "$client_only"
 }
 
-main "${1:-}"
+main "$@"

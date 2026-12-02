@@ -137,9 +137,12 @@ async def create_cron(
     _assert_cron_manage(agent_id=agent_id, agent_row=agent_row, user=user)
     prompt = require_cron_prompt(body.prompt)
     cron_id = new_cron_id()
-    mcp_servers = (
-        await validate_chat_mcp_servers(server, user_id=user.id, names=body.mcp_servers) or []
-    )
+    task_type = normalize_cron_task_type(body.task_type)
+    mcp_servers = []
+    if task_type == "agent" and body.mcp_servers:
+        mcp_servers = (
+            await validate_chat_mcp_servers(server, user_id=user.id, names=body.mcp_servers) or []
+        )
     spec = CronCreateSpec(
         cron_id=cron_id,
         agent_id=agent_id,
@@ -151,7 +154,7 @@ async def create_cron(
         fresh_thread=body.fresh_thread,
         enabled=body.enabled,
         model=(body.model or "").strip() or None,
-        task_type=normalize_cron_task_type(body.task_type),
+        task_type=task_type,
         mcp_servers=mcp_servers,
         username=user.username,
     )
@@ -198,7 +201,7 @@ async def patch_cron(
     patch_fields = body.model_dump(exclude_unset=True)
     prompt = require_cron_prompt(body.prompt) if body.prompt is not None else None
     mcp_arg: object = UNSET
-    if "mcp_servers" in patch_fields:
+    if "mcp_servers" in patch_fields and (body.task_type or existing.task_type) != "text":
         mcp_arg = await validate_chat_mcp_servers(
             server, user_id=user.id, names=body.mcp_servers or []
         )
@@ -212,6 +215,7 @@ async def patch_cron(
         ),
         prompt=prompt,
         session_key=body.session_key,
+        reset_session="session_key" in patch_fields and not body.session_key,
         fresh_thread=body.fresh_thread,
         enabled=int(body.enabled) if body.enabled is not None else None,
         task_type=normalize_cron_task_type(body.task_type) if body.task_type is not None else None,

@@ -237,3 +237,47 @@ describe("useChatComposerResources — new chat model selection", () => {
     expect(result.current.selectedModel).toBeNull();
   });
 });
+
+it("keeps desktop approvals on this computer and in the selected thread", async () => {
+  const { octopThreadsApi } = await import("../../../api/modules/octopThreads");
+  vi.stubGlobal("octopDesktopWorkspace", {});
+  const savedServerPolicy = { mode: "allow_all" } as const;
+  try {
+    const { result, rerender } = renderHook(
+      ({ tid }) =>
+        useChatComposerResources(
+          "expertA",
+          tid,
+          null,
+          null,
+          null,
+          null,
+          savedServerPolicy,
+        ),
+      { initialProps: { tid: "one" } },
+    );
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    expect(result.current.hitlPolicy.mode).toBe("ask");
+    act(() =>
+      result.current.handleHitlPolicyChange({
+        mode: "allow_tools",
+        tools: ["execute"],
+      }),
+    );
+    expect(result.current.hitlPolicy.mode).toBe("allow_tools");
+    rerender({ tid: "two" });
+    expect(result.current.hitlPolicy.mode).toBe("ask");
+    rerender({ tid: "one" });
+    expect(result.current.hitlPolicy).toEqual({
+      mode: "allow_tools",
+      tools: ["execute"],
+    });
+    expect(octopThreadsApi.patch).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ hitl_policy: expect.anything() }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

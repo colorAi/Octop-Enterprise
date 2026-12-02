@@ -143,9 +143,12 @@ class UserRepo:
                 )
             return user_id
 
-    def get(self, user_id: int) -> UserRow | None:
+    def get(self, user_id: int, *, for_update: bool = False) -> UserRow | None:
+        query = "SELECT * FROM users WHERE id = ?"
+        if for_update and self._db.dialect == "postgresql":
+            query += " FOR UPDATE"
         with self._db.connect() as conn:
-            r = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            r = conn.execute(query, (user_id,)).fetchone()
         return UserRow.from_row(r) if r else None
 
     def get_by_username(self, username: str) -> UserRow | None:

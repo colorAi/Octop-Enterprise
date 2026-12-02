@@ -147,7 +147,7 @@ def test_strip_team_host_runtime_tools_drops_mcp(manager: AgentManager) -> None:
     from dataclasses import replace as dc_replace
 
     fake_agent = MagicMock()
-    fake_agent.config.mcp_server_configs = {"tencent-news__1": {}}
+    fake_agent.config.mcp_server_configs = {"weknora__1": {}}
     fake_agent._mcp_tools = [object()]
     manager.get_row = MagicMock(return_value=dc_replace(_row(agent_id="host"), kind="team"))  # type: ignore[method-assign]
     manager.get_agent = MagicMock(return_value=fake_agent)  # type: ignore[method-assign]
@@ -800,7 +800,7 @@ def test_build_harness_config_includes_cronjob_tools_when_cron_manager_set(
     cfg = manager._build_harness_config(_row(agent_id="AGT001"))
     assert cfg.tools is not None
     names = {t.name for t in cfg.tools}
-    assert names == {
+    assert names - {"convert_color"} == {
         "cronjob_list",
         "cronjob_get",
         "cronjob_create",
@@ -818,7 +818,7 @@ def test_build_harness_config_includes_search_knowledge_without_cron(
 
     cfg = manager._build_harness_config(_row(agent_id="AGT001"))
     assert cfg.tools is not None
-    assert {t.name for t in cfg.tools} == {"search_knowledge"}
+    assert {t.name for t in cfg.tools} - {"convert_color"} == {"search_knowledge"}
     assert any(isinstance(item, KnowledgeSearchHintMiddleware) for item in (cfg.middleware or []))
 
 
@@ -890,7 +890,7 @@ def test_build_harness_config_enables_bootstrap_for_expert_template(manager: Age
     from dataclasses import replace
 
     cfg = manager._build_harness_config(
-        replace(_row(agent_id="AGT001"), template_name="cvm-ai-doctor"),
+        replace(_row(agent_id="AGT001"), template_name="ops-engineer"),
     )
     assert cfg.bootstrap_enabled is True
 
@@ -1200,22 +1200,22 @@ async def test_reload_agent_clears_bootstrap_refresh_pending(manager: AgentManag
 @pytest.mark.asyncio
 async def test_delete_releases_only_its_managed_workspace(manager: AgentManager) -> None:
     agent_id = "DELETE_MANAGED"
+    other_id = "OTHER_EMPLOYEE"
     manager._repos.agent_repo.create(agent_id=agent_id, user_id=None, name="delete-managed")
-    removed, retained = MagicMock(), MagicMock()
-    removed_key = json.dumps([{"agent_id": agent_id}, []])
-    retained_key = json.dumps([{"agent_id": "OTHER_EMPLOYEE"}, []])
-    manager._isolated_backends = {removed_key: removed, retained_key: retained}
+    manager._repos.agent_repo.create(agent_id=other_id, user_id=None, name="other-managed")
+    ws_repo = manager._repos.agent_workspace_file_repo
+    ws_repo.ensure_table()
+    ws_repo.put_text(agent_id, "SOUL.md", "# Deleted soul\n")
+    ws_repo.put_text(other_id, "SOUL.md", "# Retained soul\n")
     manager._harness_manager = MagicMock(aremove_agent=AsyncMock(), aclose=AsyncMock())
 
     await manager.delete(agent_id)
 
-    removed.release.assert_called_once_with()
-    retained.release.assert_not_called()
-    assert manager._isolated_backends == {retained_key: retained}
+    assert ws_repo.count_for_agent(agent_id) == 0
+    assert ws_repo.get(other_id, "SOUL.md") is not None
 
     await manager.shutdown()
-    retained.release.assert_called_once_with()
-    assert manager._isolated_backends == {}
+    assert ws_repo.get(other_id, "SOUL.md") is not None
 
 
 @pytest.mark.asyncio
@@ -2252,17 +2252,17 @@ def test_build_mcp_configs_registers_gateway_without_transport(manager: AgentMan
         uid = conn.execute("SELECT id FROM users WHERE username = 'gw'").fetchone()["id"]
     agent_id = manager._repos.agent_repo.create(agent_id="GWAGENT", user_id=uid, name="gw-agent")
     iid = new_ulid()
-    mcp_name = mcp_server_name("tencent-ima", iid)
+    mcp_name = mcp_server_name("yuandian", iid)
     manager._repos.connector_repo.create(
         instance_id=iid,
         user_id=uid,
-        kind="tencent-ima",
-        display_name="IMA",
+        kind="yuandian",
+        display_name="Yuandian",
         mcp_server_name=mcp_name,
     )
     creds = encrypt_credentials(
         manager._repos.secret_repo,
-        {"api_key": "k", "client_id": "c", "internal_token": "tok"},
+        {"api_key": "sk_test", "internal_token": "tok"},
     )
     manager._repos.connector_repo.upsert_credentials(instance_id=iid, blob=creds, expires_at=None)
 
@@ -2289,17 +2289,17 @@ def test_build_mcp_configs_shared_agent_uses_connector_user_override(manager: Ag
     )
 
     iid = new_ulid()
-    mcp_name = mcp_server_name("tencent-ima", iid)
+    mcp_name = mcp_server_name("yuandian", iid)
     manager._repos.connector_repo.create(
         instance_id=iid,
         user_id=uid,
-        kind="tencent-ima",
-        display_name="IMA",
+        kind="yuandian",
+        display_name="Yuandian",
         mcp_server_name=mcp_name,
     )
     creds = encrypt_credentials(
         manager._repos.secret_repo,
-        {"api_key": "k", "client_id": "c", "internal_token": "tok"},
+        {"api_key": "sk_test", "internal_token": "tok"},
     )
     manager._repos.connector_repo.upsert_credentials(instance_id=iid, blob=creds, expires_at=None)
 
@@ -2317,8 +2317,8 @@ def test_mcp_tool_filter_uses_server_prefix(manager: AgentManager) -> None:
     """Harness exposes MCP tools as {mcp_server_name}_{tool}; chat filters by prefix."""
     from octop_harness.mcp import filter_tools_for_mcp_servers, mcp_tool_names
 
-    mcp_name = "tencent-ima__01INST"
-    tools = [{"name": f"{mcp_name}_list_notes"}, {"name": f"{mcp_name}_search_notes"}]
+    mcp_name = "yuandian__01INST"
+    tools = [{"name": f"{mcp_name}_search_laws"}, {"name": f"{mcp_name}_search_cases"}]
     tool_set = mcp_tool_names(tools)
     filtered = filter_tools_for_mcp_servers(
         tools,

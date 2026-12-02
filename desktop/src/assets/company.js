@@ -3,9 +3,6 @@ const call = (name, ...args) => Call.ByName("main.App." + name, ...args);
 const byId = (id) => document.getElementById(id);
 const settings = await call("GetSettings");
 const en = settings.locale === "en" || settings.Locale === "en";
-const localMode = await call("SupportsLocalMode");
-byId("use-local").hidden = !localMode;
-byId("local-note").hidden = !localMode;
 document.documentElement.lang = en ? "en" : "zh";
 if (en) {
   const copy = {
@@ -15,9 +12,6 @@ if (en) {
     "device-title": "Local files and device permissions",
     "pair-note":
       "Sign in to use regular chat. For local files, create a pairing code in My devices, connect here, then authorize a directory.",
-    "local-note":
-      "Independent local Octop requires an installed or bundled local runtime.",
-    "use-local": "Use independent local mode",
     "code-label": "Single-use pairing code",
     pair: "Connect device",
     disconnect: "Disconnect device",
@@ -59,7 +53,6 @@ async function refresh() {
     byId("server").textContent = server
       ? `${en ? "Current server" : "当前服务器"}：${server}`
       : "";
-    byId("use-local").disabled = busy;
     byId("device-panel").hidden = !server;
     const status = await call("CompanyStatus");
     byId("status").textContent = states[status.state] || status.state;
@@ -150,10 +143,6 @@ async function action(fn) {
     await refresh();
   }
 }
-byId("use-local").onclick = () =>
-  action(async () => {
-    await call("UseLocalMode");
-  });
 byId("pair").onclick = () =>
   action(async () => {
     const code = byId("code").value.trim();

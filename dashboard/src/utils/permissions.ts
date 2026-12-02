@@ -13,23 +13,19 @@ export const PERM = {
   messaging: ["messaging"],
   contacts: ["contacts"],
   departments: ["departments"],
-  channels: ["channels"],
   connectors: ["connectors"],
   skillPackages: ["skill_packages"],
   knowledgeBases: ["knowledge_bases"],
   knowledgeSettings: ["knowledge_settings"],
   knowledgeBasesPage: ["knowledge_bases", "knowledge_settings"],
-  workbench: ["browser", "terminal"],
+  workbench: ["browser"],
   browser: ["browser"],
-  terminal: ["terminal"],
-  desktop: ["desktop"],
-  mobile: ["mobile"],
   usersPage: ["users", "sso", "departments"],
   modelsPage: ["providers", "ollama_models", "onnx_models", "voice", "search"],
   storage: ["storage_backends"],
   plugins: ["plugins"],
   securityPage: ["security", "admin_console"],
-  advancedPage: ["update", "envs", "tls", "observability", "backup", "captcha"],
+  advancedPage: ["envs", "observability", "backup", "captcha"],
   experts: ["experts"],
   tasks: ["tasks"],
   tokenUsage: ["token_usage"],
@@ -42,14 +38,10 @@ export const NAV_PERMISSIONS = {
   experts: PERM.experts,
   tasks: PERM.tasks,
   "token-usage": PERM.tokenUsage,
-  channels: PERM.channels,
   connectors: PERM.connectors,
   "skill-packages": PERM.skillPackages,
   "knowledge-bases": PERM.knowledgeBasesPage,
   workbench: PERM.workbench,
-  "remote-desktop": ["desktop", "mobile"],
-  "remote-phone": PERM.mobile,
-  acp: "admin",
   "admin-users": PERM.usersPage,
   models: PERM.modelsPage,
   "admin-storage": PERM.storage,
@@ -75,9 +67,8 @@ export const ADVANCED_TAB_PERMISSIONS = {
   "env-vars": "envs",
   observability: "observability",
   backup: "backup",
-  https: "tls",
-  updates: "update",
   captcha: "captcha",
+  "client-config": "admin",
 } as const;
 
 export const SECURITY_TAB_PERMISSIONS = {
@@ -128,8 +119,9 @@ export function navAllowed(
 
 export function userCanKey(
   user: PermissionHolder | null | undefined,
-  key: string | readonly string[],
+  key: PermissionKeys | string,
 ): boolean {
+  if (key === "admin") return Boolean(user && user.role === "admin");
   return typeof key === "string" ? userCan(user, key) : userCanAny(user, key);
 }
 
@@ -170,21 +162,11 @@ export function pathPermissionKeys(pathname: string): PermissionKeys | null {
   ) {
     return PERM.securityPage;
   }
-  if (
-    pathname.startsWith("/admin/advanced") ||
-    pathname.startsWith("/admin/updates")
-  ) {
+  if (pathname.startsWith("/admin/advanced")) {
     return PERM.advancedPage;
   }
   if (pathname.startsWith("/admin/")) {
     return "admin";
-  }
-  if (
-    pathname === "/personalization/channels" ||
-    pathname === "/channels" ||
-    pathname.startsWith("/personalization/channels/")
-  ) {
-    return PERM.channels;
   }
   if (pathname === "/connectors" || pathname.startsWith("/connectors/")) {
     return PERM.connectors;
@@ -201,39 +183,11 @@ export function pathPermissionKeys(pathname: string): PermissionKeys | null {
   ) {
     return PERM.knowledgeBasesPage;
   }
-  if (pathname === "/bridge" || pathname.startsWith("/bridge/")) {
-    return null;
-  }
-  if (pathname === "/remote-desktop/desktop") {
-    return PERM.desktop;
-  }
-  if (
-    pathname === "/remote-desktop/phone" ||
-    pathname === "/remote-phone" ||
-    pathname.startsWith("/remote-phone/") ||
-    pathname === "/remote-android" ||
-    pathname.startsWith("/remote-android/")
-  ) {
-    return PERM.mobile;
-  }
-  if (
-    pathname === "/remote-desktop" ||
-    pathname.startsWith("/remote-desktop/")
-  ) {
-    return ["desktop", "mobile"];
-  }
-  if (pathname === "/workbench/terminal" || pathname === "/terminal") {
-    return PERM.terminal;
-  }
   if (pathname === "/workbench/browser" || pathname === "/remote-browser") {
     return PERM.browser;
   }
-  if (pathname === "/workbench" || pathname.startsWith("/workbench/")) {
+  if (pathname === "/workbench") {
     return PERM.workbench;
-  }
-  // ACP: no module key this round — admin role only.
-  if (pathname === "/acp" || pathname.startsWith("/acp/")) {
-    return "admin";
   }
   if (pathname === "/experts" || pathname.startsWith("/experts/")) {
     return PERM.experts;

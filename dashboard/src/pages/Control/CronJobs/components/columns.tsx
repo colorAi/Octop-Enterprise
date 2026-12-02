@@ -4,10 +4,7 @@ import type { MenuProps } from "antd";
 import type { CronJobSpecOutput } from "../../../../api/types";
 import { MoreHorizontal } from "lucide-react";
 import { TFunction } from "i18next";
-import {
-  CHANNEL_ICONS,
-  CHANNEL_LABEL_KEYS,
-} from "../../../Agent/Channels/components/constants";
+import { sessionChannel } from "../../../../utils/sessionChannel";
 import {
   channelFromSessionKey,
   extractPromptFromJob,
@@ -28,11 +25,6 @@ interface ColumnHandlers {
   timeZone: string;
   /** Pin leading/trailing columns (disable on narrow screens). */
   stickyColumns?: boolean;
-}
-
-function channelLabel(channel: string, t: TFunction): string {
-  const key = CHANNEL_LABEL_KEYS[channel as keyof typeof CHANNEL_LABEL_KEYS];
-  return key ? t(key) : channel;
 }
 
 export const createColumns = (
@@ -59,8 +51,13 @@ export const createColumns = (
           : Array.isArray(record.dispatch?.channel)
           ? record.dispatch.channel[0]
           : record.dispatch?.channel || "dashboard";
-        const icon = CHANNEL_ICONS[channel as keyof typeof CHANNEL_ICONS];
-        const label = channelLabel(channel, handlers.t);
+        const { icon, label } =
+          record.task_type === "agent"
+            ? {
+                icon: undefined,
+                label: handlers.t("cronJobs.desktop.destination"),
+              }
+            : sessionChannel(channel, handlers.t);
         return (
           <Tooltip title={id}>
             <div
@@ -250,7 +247,9 @@ export const createColumns = (
             : "default";
         const tag = (
           <Tag color={color} style={{ fontSize: 11 }}>
-            {status}
+            {handlers.t(`cronJobs.runStatus.${status}`, {
+              defaultValue: status,
+            })}
           </Tag>
         );
         if (status === "error" && lastError) {

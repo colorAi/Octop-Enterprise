@@ -216,10 +216,6 @@ def test_resolve_browser_display_uses_x_socket(
         ),
     )
     monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.setattr(
-        "octop.infra.desktop.setup._display_from_env_file",
-        lambda: ":99",
-    )
     display = resolve_browser_display()
     assert display == ":99"
     assert os.environ["DISPLAY"] == ":99"
@@ -243,10 +239,6 @@ def test_resolve_browser_display_clears_stale_display(
         ),
     )
     monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(
-        "octop.infra.desktop.setup._display_from_env_file",
-        lambda: None,
-    )
 
     assert resolve_browser_display() is None
     assert "DISPLAY" not in os.environ

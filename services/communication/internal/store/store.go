@@ -26,6 +26,7 @@ import (
 // Store wraps the connection pool.
 type Store struct {
 	Pool           *pgxpool.Pool
+	InstallationID string
 	writeAdmission sync.RWMutex
 	activeWrites   atomic.Int64
 }
@@ -66,11 +67,52 @@ func (s *Store) Healthy(ctx context.Context) bool {
 
 // ---------------------------------------------------------------- migrations
 
+// checkInstallation detects legacy and mixed databases before applying schema changes.
+func (s *Store) checkInstallation(ctx context.Context, initialize bool) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(724001)"); err != nil {
+			return err
+		}
+		var marked bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass(format('%I._octop_im_installation_v1', current_schema())) IS NOT NULL").Scan(&marked); err != nil {
+			return err
+		}
+		mismatch := errors.New("communication installation mismatch: use a fresh database or a matching complete backup")
+		if marked {
+			var identity string
+			if err := tx.QueryRow(ctx, "SELECT installation_id FROM _octop_im_installation_v1 WHERE singleton").Scan(&identity); err != nil {
+				return err
+			}
+			if s.InstallationID != "" && identity != s.InstallationID {
+				return mismatch
+			}
+			return nil
+		}
+		var occupied bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+			WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind IN ('r','p','v','m','S','f') AND NOT EXISTS
+			(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e'))`).Scan(&occupied); err != nil {
+			return err
+		}
+		if occupied || !initialize {
+			return mismatch
+		}
+		if _, err := tx.Exec(ctx, "CREATE TABLE _octop_im_installation_v1 (singleton BOOLEAN PRIMARY KEY CHECK(singleton), installation_id TEXT NOT NULL)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO _octop_im_installation_v1 VALUES(TRUE, COALESCE(NULLIF($1,''), gen_random_uuid()::text))", s.InstallationID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `CREATE TABLE schema_migrations (
+			version bigint PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`)
+		return err
+	})
+}
+
 // Migrate applies embedded SQL files in version order inside transactions.
 // It never drops user data and refuses to run if a future version is present.
 func (s *Store) Migrate(ctx context.Context) ([]int64, error) {
-	if _, err := s.Pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version bigint PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+	if err := s.checkInstallation(ctx, true); err != nil {
 		return nil, err
 	}
 	entries, err := migrations.FS.ReadDir(".")
@@ -193,6 +235,9 @@ var shapeChecks = []struct {
 
 // CheckShape verifies the database has the shape this binary was built for.
 func (s *Store) CheckShape(ctx context.Context) error {
+	if err := s.checkInstallation(ctx, false); err != nil {
+		return err
+	}
 	var version, count int
 	if e := s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version),0),count(*) FROM schema_migrations`).Scan(&version, &count); e != nil {
 		return e

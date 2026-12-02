@@ -36,7 +36,7 @@ function mountConnectionPanel(config) {
   function runtimeRequest(method, params = {}) {
     return new Promise((resolve, reject) => {
       const id = String(++sequence);
-      const timer = setTimeout(() => { runtimePending.delete(id); reject(new Error("本地运行时响应超时；请核对任务状态后重试")); }, (method === "project_export" || method === "project_import") ? 1800000 : (method === "project_choose" || method === "project_relocate" || method === "project_attach") ? 300000 : 60000);
+      const timer = setTimeout(() => { runtimePending.delete(id); reject(new Error("本地运行时响应超时；请核对任务状态后重试")); }, (method === "project_export" || method === "project_import") ? 1800000 : (method === "project_choose" || method === "schedule_bind" || method === "project_relocate" || method === "project_attach") ? 300000 : 60000);
       runtimePending.set(id, { resolve, reject, timer });
       emit(`runtime:${config.nonce}:${id}:${method}:${encodeURIComponent(JSON.stringify(params))}`);
     });
@@ -73,10 +73,12 @@ function mountConnectionPanel(config) {
     }),
     status: (options) => runtimeRequest("status", options),
     refreshStatus: () => runtimeRequest("refresh_status"),
+    bindSchedule: params => runtimeRequest("schedule_bind", params),
     start: params => runtimeRequest("start", params),
     cancel: params => runtimeRequest("cancel", params),
     steer: params => runtimeRequest("steer", params),
     removeSteer: params => runtimeRequest("steer_remove", params),
+    setHitlPolicy: params => runtimeRequest("hitl_set_policy", params),
     resumeHitl: params => runtimeRequest("hitl_resume", params),
     reveal: params => runtimeRequest("reveal", params),
     previewImage: params => runtimeRequest("preview_image", params),

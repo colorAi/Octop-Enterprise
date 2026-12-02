@@ -92,7 +92,6 @@ func NewBrowser(base, credential, installation string) (*Browser, error) {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil // Match the worker's trust_env=False transport.
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Browser{base: base, credential: credential, installation: installation,
 		http: &http.Client{Transport: transport, Timeout: 15 * time.Second,
@@ -244,6 +243,9 @@ func (b *Browser) Project(ctx context.Context, operation string, project Project
 	case "adopt":
 		path += "/adopt"
 		body["thread_id"] = extra["thread_id"]
+	case "create":
+		path += "/threads"
+		body["thread_id"], body["agent_id"], body["title"] = extra["thread_id"], extra["agent_id"], extra["title"]
 	case "threads":
 		path += "/threads/query"
 		body["limit"] = 50

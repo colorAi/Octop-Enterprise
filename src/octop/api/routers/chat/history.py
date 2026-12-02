@@ -382,6 +382,8 @@ async def get_thread_history(
     ``turn_active`` reports whether a turn is still streaming server-side, so a
     client that reloaded (or navigated away) can re-subscribe over the chat
     WebSocket instead of inferring liveness from the message list.
+    Desktop cancellations are listed in ``local_stopped_turns`` on the page
+    containing their last message. Its content is display-only interrupted output.
     """
     row = _require_thread(server, agent_id, thread_id, user, as_user)
     page_limit = _clamp_history_limit(limit)
@@ -467,9 +469,17 @@ async def get_thread_history(
     local_state = {}
     local_artifacts = []
     local_artifact_turns = []
+    local_stopped_turns = []
     if local_repo is not None:
         loop = asyncio.get_running_loop()
         local_state = await loop.run_in_executor(None, local_repo.thread_state, thread_id)
+        if local_state.get("execution_location") == "desktop":
+            local_stopped_turns = await loop.run_in_executor(
+                None,
+                local_repo.stopped_turns,
+                thread_id,
+                [m["id"] for m in messages if m.get("id")],
+            )
         local_artifact_turns = await loop.run_in_executor(
             None, local_repo.artifact_turns, thread_id
         )
@@ -480,6 +490,7 @@ async def get_thread_history(
         **local_state,
         "local_artifacts": local_artifacts,
         "local_artifact_turns": local_artifact_turns,
+        "local_stopped_turns": local_stopped_turns,
         "thread_id": thread_id,
         "messages": messages,
         "has_more": has_more,

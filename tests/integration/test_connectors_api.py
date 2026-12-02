@@ -34,22 +34,10 @@ async def test_catalog(env):
     assert "figma" not in kinds
     assert "baidu-netdisk" not in kinds
     for kind in (
-        "openalex",
         "tencent-meeting",
         "tencent-lexiang",
         "notion",
-        "tencent-news",
-        "wechat-reading",
         "tencent-ardot",
-        "dida365",
-        "youdao-note",
-        "tencent-weiyun",
-        "qq-music",
-        "fliggy",
-        "baidu-map",
-        "ctrip-wendao",
-        "meituan-travel",
-        "didi",
         "yuandian",
         "qcc",
     ):
@@ -60,34 +48,29 @@ async def test_catalog(env):
     assert docs.get("quick_auth_url")
     assert docs["category"] == "office"
     assert "tools" not in docs
-    weiyun = next(e for e in r.json() if e["kind"] == "tencent-weiyun")
-    assert weiyun["auth_kind"] == "personal_token"
-    assert weiyun["mcp_mode"] == "remote"
-    assert weiyun["category"] == "office"
-    assert weiyun.get("quick_auth_url") == "https://www.weiyun.com/act/openclaw"
     qcc = next(e for e in r.json() if e["kind"] == "qcc")
     assert qcc["auth_kind"] == "oauth2"
     assert qcc["mcp_mode"] == "internal"
     assert qcc["oauth_mode"] == "dynamic"
     assert qcc["oauth_ready"] is True
     assert qcc["category"] == "professional"
-    openalex = next(e for e in r.json() if e["kind"] == "openalex")
-    assert openalex == {
-        "kind": "openalex",
-        "name": "OpenAlex",
-        "description": "官方 MCP：检索学术文献、引文、研究实体与统计分析",
+    notion = next(e for e in r.json() if e["kind"] == "notion")
+    assert notion == {
+        "kind": "notion",
+        "name": "Notion",
+        "description": "官方 MCP：搜索、读写页面与数据库",
         "auth_kind": "oauth2",
-        "doc_url": "https://help.openalex.org/access/connector/",
-        "icon": "openalex",
-        "color": "#1f6feb",
+        "doc_url": "https://developers.notion.com/docs/mcp",
+        "icon": "notion",
+        "color": "#000000",
         "phase": "available",
         "mcp_mode": "remote",
         "category": "knowledge",
         "quick_auth_url": None,
         "login_url": None,
-        "guide_url": "https://help.openalex.org/access/connector/",
-        "manual_url": "https://help.openalex.org/access/connector/",
-        "auth_hint": "点击「一键授权」登录 OpenAlex（桌面端请用系统浏览器）；查询将使用你自己的 API Key 与每日预算。",
+        "guide_url": "https://developers.notion.com/guides/mcp/get-started-with-mcp",
+        "manual_url": "https://developers.notion.com/guides/mcp/get-started-with-mcp",
+        "auth_hint": "点击「一键授权」完成 Notion 登录（成功后自动保存），或按官方文档手动获取 Token",
         "oauth_mode": "dynamic",
         "oauth_ready": True,
         "credential_fields": [],
@@ -396,11 +379,11 @@ async def test_internal_mcp_tools_list(env, monkeypatch: pytest.MonkeyPatch):
 
 async def test_auth_info(env):
     c, _, auth, _ = env
-    r = await c.get("/api/connectors/auth/wechat-reading/info", headers=auth)
+    r = await c.get("/api/connectors/auth/yuandian/info", headers=auth)
     assert r.status_code == 200
     data = r.json()
     assert data["login_url"] is None
-    assert data["authorize_url"] == "https://weread.qq.com/r/weread-skills"
+    assert data["authorize_url"] == "https://open.chineselaw.com/profile"
     assert data["auth_hint"]
 
 
@@ -455,7 +438,6 @@ async def test_catalog_weknora_dify_last(env):
     assert "wecom-cli" in kinds
     assert kinds.index("feishu-cli") < kinds.index("weknora")
     assert kinds.index("wecom-cli") < kinds.index("dify")
-    assert kinds.index("didi") < kinds.index("weknora")
     assert kinds[-2:] == ["weknora", "dify"]
 
 

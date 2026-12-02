@@ -1,4 +1,4 @@
-import { bridgeAgentHeaders, request } from "../request";
+import { request } from "../request";
 import type {
   ProviderInfo,
   ProviderConfigRequest,
@@ -24,16 +24,14 @@ export interface ModelTemplate {
 export const providerApi = {
   listProviders: () => request<ProviderInfo[]>("/models"),
 
-  listResolvedModels: (agentId?: string | null) =>
+  listResolvedModels: (_agentId?: string | null) =>
     request<ResolvedModel[]>("/providers/resolved", {
-      headers: bridgeAgentHeaders(agentId),
       cache: "no-store",
     }),
 
-  getActiveModel: (agentId?: string | null) =>
+  getActiveModel: (_agentId?: string | null) =>
     request<{ provider_name: string; model: string }>(
       "/providers/active-model",
-      { headers: bridgeAgentHeaders(agentId) },
     ),
 
   configureProvider: (providerId: string, body: ProviderConfigRequest) =>

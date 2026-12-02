@@ -25,6 +25,7 @@ from octop_harness.plugins import (
 )
 
 from octop.infra.agents.plugins.legacy_imports import ensure_legacy_harness_agent_alias
+from octop.infra.agents.plugins.seed import is_retired_bundle
 from octop.infra.errors import ErrorCode, OctopError, corrupt_config_error
 from octop.infra.utils.json_file import (
     JsonFileCorruptError,
@@ -402,7 +403,9 @@ class PluginManager:
             except Exception as exc:
                 logger.error("skip plugin dir %s: %s", plugin_dir, exc)
                 continue
-            if enabled.get(manifest.id, True) is False:
+            if enabled.get(manifest.id, True) is False or is_retired_bundle(
+                plugin_dir, manifest.id
+            ):
                 continue
             try:
                 loaded.append(_load_plugin_dir(plugin_dir, install_deps=install_deps))
@@ -433,7 +436,7 @@ class PluginManager:
             except Exception as exc:
                 logger.error("skip plugin dir %s: %s", plugin_dir, exc)
                 continue
-            if enabled.get(manifest.id) is False:
+            if enabled.get(manifest.id) is False or is_retired_bundle(plugin_dir, manifest.id):
                 continue
             if PluginRegistry().get(manifest.id) is not None:
                 continue
@@ -468,6 +471,8 @@ class PluginManager:
                         "enabled": enabled_map.get(plugin_dir.name, True),
                     },
                 )
+                continue
+            if is_retired_bundle(plugin_dir, manifest.id):
                 continue
             loaded = PluginRegistry().get(manifest.id)
             ui_meta = parse_plugin_ui_meta(plugin_dir)
@@ -559,7 +564,11 @@ class PluginManager:
     def plugin_dir(self, plugin_id: str) -> Path | None:
         """Return the on-disk plugin directory when it exists."""
         dest = self._plugins_dir / plugin_id
-        if dest.is_dir() and (dest / "plugin.yaml").is_file():
+        if (
+            dest.is_dir()
+            and (dest / "plugin.yaml").is_file()
+            and not is_retired_bundle(dest, plugin_id)
+        ):
             return dest
         return None
 
@@ -616,6 +625,12 @@ class PluginManager:
                 ErrorCode.PLUGIN_INVALID_ARCHIVE,
                 f"invalid plugin manifest: {exc}",
             ) from exc
+        if is_retired_bundle(source, manifest.id):
+            raise OctopError(
+                ErrorCode.PLUGIN_INSTALL_FAILED,
+                "retired bundled plugin",
+                details={"reason": "retired_bundled_plugin"},
+            )
         dest = self._plugins_dir / manifest.id
         if dest.exists():
             if not force:

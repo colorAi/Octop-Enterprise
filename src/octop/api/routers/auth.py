@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from octop.api.common.client_ip import resolve_client_ip
+from octop.api.common.skillhub import public_skillhub_available
 from octop.api.deps import _decode, current_user, extract_raw_token, get_server, sign_token
 from octop.infra.auth.captcha import current_env, ensure_captcha, load_effective, public_config
 from octop.infra.auth.tokens import session_id
@@ -43,6 +44,7 @@ def me_payload(user: Any, server: Any) -> dict[str, Any]:
     if assignments is not None:
         state = assignments.state(user.id)
         payload["expert_access_mode"] = state["mode"] if state and not user.is_admin else "legacy"
+    payload["public_skillhub_enabled"] = public_skillhub_available(server, user)
     row = server.user_manager.get_row(user.id)
     if row is None:
         payload["sso_linked"] = False

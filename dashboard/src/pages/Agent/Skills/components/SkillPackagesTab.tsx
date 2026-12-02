@@ -9,11 +9,9 @@ import type {
   SkillPackageDetail,
   SkillPackageSkill,
 } from "../../../../api/types/skillPackage";
-import { useAgent } from "../../../../context/AgentContext";
 import { PackageIcon } from "../../../SkillPackages/PackageIcon";
 import { showApiError } from "../../../../utils/showApiToast";
 import { createDetailRequestGate } from "../../../../utils/detailRequestGate";
-import { supportsHostSkillPackagesFromConfig } from "../../../Experts/components/agentBackendForm";
 import type { SkillSpec } from "../useSkills";
 import styles from "../index.module.less";
 
@@ -58,14 +56,6 @@ export default function SkillPackagesTab({
   toggleEnabled,
 }: SkillPackagesTabProps) {
   const { t } = useTranslation();
-  const { agents } = useAgent();
-  const agent = useMemo(
-    () => agents.find((row) => row.agent_id === agentId) ?? null,
-    [agents, agentId],
-  );
-  const packagesSupported = supportsHostSkillPackagesFromConfig(
-    agent?.config ?? null,
-  );
   const [catalog, setCatalog] = useState<SkillPackage[]>([]);
   const [mountedIds, setMountedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -142,7 +132,6 @@ export default function SkillPackagesTab({
   };
 
   const handleToggleMount = (pack: SkillPackage, enabled: boolean) => {
-    if (enabled && !packagesSupported) return;
     const next = enabled
       ? [...mountedIds, pack.id]
       : mountedIds.filter((id) => id !== pack.id);
@@ -237,18 +226,6 @@ export default function SkillPackagesTab({
 
   return (
     <>
-      {packagesSupported ? (
-        <p className={styles.packageMountHint}>
-          {t("skills.mountBackendHint")}
-        </p>
-      ) : (
-        <Alert
-          type="info"
-          showIcon
-          className={styles.packageMountAlert}
-          message={t("skills.skillPackagesUnsupportedHint")}
-        />
-      )}
       <div className={styles.skillsGrid}>
         {catalog.map((pack) => {
           const mounted = mountedSet.has(pack.id);
@@ -298,7 +275,6 @@ export default function SkillPackagesTab({
                   >
                     <Switch
                       checked={mounted}
-                      disabled={!packagesSupported && !mounted}
                       loading={mountingId === pack.id}
                       onChange={(checked) => handleToggleMount(pack, checked)}
                       aria-label={

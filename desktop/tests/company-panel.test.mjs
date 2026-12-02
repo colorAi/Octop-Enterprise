@@ -19,7 +19,7 @@ const script = (
   "const Call = window.nativeCall;",
 );
 
-async function panel(server = "", localMode = true) {
+async function panel(server = "") {
   const dom = new JSDOM(html, { runScripts: "outside-only" });
   const { window } = dom;
   const calls = [];
@@ -30,8 +30,6 @@ async function panel(server = "", localMode = true) {
       const name = method.replace("main.App.", "");
       calls.push([name, ...args]);
       switch (name) {
-        case "SupportsLocalMode":
-          return localMode;
         case "GetSettings":
           return { locale: "zh" };
         case "GetCompanyMode":
@@ -45,9 +43,6 @@ async function panel(server = "", localMode = true) {
           if (rejectConnection) throw new Error("TLS certificate not trusted");
           server = "https://octop.internal:8443";
           return server;
-        case "UseLocalMode":
-          server = "";
-          return;
         case "ShowMain":
           return;
         default:
@@ -66,18 +61,18 @@ async function panel(server = "", localMode = true) {
   };
 }
 
-test("company installer hides unavailable local runtime controls", async () => {
-  const p = await panel("", false);
+test("company panel omits removed local runtime controls", async () => {
+  const p = await panel("");
   try {
-    assert.equal(p.byId("use-local").hidden, true);
-    assert.equal(p.byId("local-note").hidden, true);
+    assert.equal(p.byId("use-local"), null);
+    assert.equal(p.byId("local-note"), null);
   } finally {
     p.dom.window.close();
   }
 });
 
 test("file authorization panel shows current server without another address form", async () => {
-  const p = await panel("http://company.test:8088", false);
+  const p = await panel("http://company.test:8088");
   try {
     assert.equal(p.byId("address"), null);
     assert.equal(p.byId("connect"), null);

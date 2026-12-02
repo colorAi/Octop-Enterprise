@@ -76,6 +76,41 @@ async def test_create_lists_get_patch_delete_cycle(env: Any) -> None:
 # --- Trigger validation -------------------------------------------------------
 
 
+async def test_fixed_reminder_keeps_its_destination_without_model_or_connectors(env: Any) -> None:
+    client, server, auth, _, agent_id = env
+    from octop.infra.gateway.threads import ThreadRegistry
+
+    user_id = server.services.agent_repo.get(agent_id).user_id
+    cli_key = ThreadRegistry.cli_key(agent_id=agent_id, user_id=user_id)
+    default_key = ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user_id)
+    endpoint = f"/api/agents/{agent_id}/cron"
+    saved = await client.post(
+        endpoint,
+        headers=auth,
+        json={
+            "task_type": "text",
+            "prompt": "Weekly review",
+            "trigger": "interval:900",
+            "session_key": cli_key,
+            "model": "unused",
+            "mcp_servers": ["retired"],
+            "enabled": False,
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    job = saved.json()
+    assert job["session_key"] == cli_key
+    assert job["model"] is None and job["mcp_servers"] == []
+    updated = await client.patch(
+        f"{endpoint}/{job['id']}", headers=auth, json={"prompt": "Friday review"}
+    )
+    assert updated.json()["session_key"] == cli_key
+    cleared = await client.patch(
+        f"{endpoint}/{job['id']}", headers=auth, json={"session_key": None}
+    )
+    assert cleared.json()["session_key"] == default_key
+
+
 async def test_create_with_invalid_trigger_returns_400(env: Any) -> None:
     """Plan §12.6: ``build_trigger`` is called server-side at create;
     invalid spec must surface ``CRON_TRIGGER_INVALID`` (HTTP 400)."""

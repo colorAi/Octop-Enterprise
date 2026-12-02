@@ -23,8 +23,8 @@ export default function ForbiddenPage() {
         title={t("common.noPermission")}
         subTitle={t("common.noPermissionHint")}
         extra={
-          <Button type="primary" onClick={() => navigate("/chat")}>
-            {t("common.backToChat")}
+          <Button type="primary" onClick={() => navigate("/")}>
+            {t("errors.backHome")}
           </Button>
         }
       />

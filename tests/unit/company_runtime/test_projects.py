@@ -17,6 +17,21 @@ from tests.unit.company_runtime.test_runtime import acquire, install_agent
 IDENTITY = {"installation_token": "i" * 32}
 
 
+@pytest.mark.asyncio
+async def test_project_runtime_requires_a_bound_project_even_with_old_consent():
+    from unittest.mock import AsyncMock
+
+    from octop.infra.company_runtime.runtime import EnterpriseRuntime
+
+    runtime = EnterpriseRuntime(lambda _event: None)
+    runtime.client = AsyncMock()
+    runtime.project_capable = True
+    runtime.authorized = True
+    with pytest.raises(RuntimeError, match="thread_project_missing"):
+        await runtime.start({"thread_id": "unbound"})
+    runtime.client.request.assert_not_awaited()
+
+
 async def register(client, project="project-a", name="项目 A"):
     return await client.request("projects", {**IDENTITY, "project_id": project, "name": name})
 

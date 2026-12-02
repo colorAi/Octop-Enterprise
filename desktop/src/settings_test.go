@@ -38,8 +38,8 @@ func TestSettingsConnectionFirstRunAndLegacy(t *testing.T) {
 	if err := os.WriteFile(settingsPath(), []byte(`{"locale":"zh"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if loadSettings().ConnectionMode != "local" {
-		t.Fatal("existing independent installation must stay local")
+	if loadSettings().ConnectionMode != "company" {
+		t.Fatal("enterprise client must stay in company connection mode")
 	}
 	t.Setenv("OCTOP_COMPANY_URL", "https://managed.company.test")
 	if loadSettings().ConnectionMode != "company" {

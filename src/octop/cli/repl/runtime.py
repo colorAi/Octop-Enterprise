@@ -9,6 +9,7 @@ from typing import Any
 
 from octop.cli.repl.embedded_session import embedded_runtime
 from octop.cli.repl.turn import ChatTurnResult
+from octop.infra.backend.isolation import require_personal_server_execution
 from octop.infra.gateway.cli import CLI_CHANNEL_ID
 from octop.infra.gateway.cli.turn import build_cli_inbound, prepare_cli_turn
 from octop.infra.server import OctopServer
@@ -39,6 +40,7 @@ class CliChatSession:
     """One CLI connection into Gateway.cli_hub for streaming turns."""
 
     def __init__(self, server: OctopServer, *, user_id: int) -> None:
+        require_personal_server_execution(server.config)
         if server.app_runtime is None:
             raise RuntimeError("server not started")
         self._server = server

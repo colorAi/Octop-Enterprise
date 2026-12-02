@@ -32,10 +32,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Route,
-  Info,
 } from "lucide-react";
 import { Tooltip, Popover } from "antd";
-import { message } from "@/utils/antdMessage";
 import type { ResolvedModel } from "../../../api/types";
 import type { KnowledgeBase } from "../../../api/modules/knowledgeBases";
 import type { SkillSpec } from "../../Agent/Skills/useSkills";
@@ -221,7 +219,6 @@ export default function ChatInputActionsRow({
 }: ChatInputActionsRowProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const remoteManaged = Boolean(agentId?.startsWith("bridge:"));
   const skillDisplayName = useSkillDisplayName();
   const actionsRowRef = useRef<HTMLDivElement | null>(null);
   const [plusMenuEl, setPlusMenuEl] = useState<HTMLDivElement | null>(null);
@@ -567,28 +564,14 @@ export default function ChatInputActionsRow({
           <div className={styles.modelMenuDivider} />
           <button
             type="button"
-            className={`${styles.modelMenuFooter} ${
-              remoteManaged ? styles.modelMenuFooterMuted : ""
-            }`}
+            className={styles.modelMenuFooter}
             onClick={() => {
-              if (remoteManaged) {
-                message.info(t("chat.remoteExpert.manageToast"));
-                return;
-              }
               closePlusMenu();
               navigate("/admin/models");
             }}
           >
-            {remoteManaged ? (
-              <Info size={15} aria-hidden />
-            ) : (
-              <Cpu size={15} aria-hidden />
-            )}
-            <span>
-              {remoteManaged
-                ? t("chat.remoteExpert.manageOnPeer")
-                : t("chat.modelPickerManage")}
-            </span>
+            {<Cpu size={15} aria-hidden />}
+            <span>{t("chat.modelPickerManage")}</span>
           </button>
         </div>
       )}
@@ -820,7 +803,6 @@ export default function ChatInputActionsRow({
             selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
             onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange!}
             onNavigateAway={closePlusMenu}
-            remoteManaged={remoteManaged}
           />
         );
       case "skill":
@@ -833,7 +815,6 @@ export default function ChatInputActionsRow({
               closePlusMenu();
             }}
             onNavigateAway={closePlusMenu}
-            remoteManaged={remoteManaged}
           />
         );
       case "expert":
@@ -843,7 +824,6 @@ export default function ChatInputActionsRow({
             selectedAgentIds={mentionedExperts}
             onSelect={handleExpertSelect}
             onNavigateAway={closePlusMenu}
-            remoteManaged={remoteManaged}
           />
         );
       case "subagent":
@@ -853,7 +833,6 @@ export default function ChatInputActionsRow({
             selectedSlugs={mentionedSubagents}
             onSelect={handleSubagentSelect}
             onNavigateAway={closePlusMenu}
-            remoteManaged={remoteManaged}
           />
         );
       default:

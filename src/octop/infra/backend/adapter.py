@@ -26,6 +26,11 @@ _OPENSANDBOX_PROTOCOLS = frozenset({"http", "https"})
 _DEFAULT_OPENSANDBOX_IMAGE = "python:3.12"
 
 
+def enterprise_storage_kind(kind: str) -> bool:
+    """Storage managers may browse object stores and PostgreSQL independently of experts."""
+    return kind.lower() in _OBJECT_KINDS or kind.lower() == "postgres"
+
+
 def storage_backend_kind_agent_resolvable(kind: str) -> bool:
     """True when ``row_to_backend_spec`` may produce a harness spec for this kind."""
     return (kind or "").lower() in _AGENT_RESOLVABLE_KINDS

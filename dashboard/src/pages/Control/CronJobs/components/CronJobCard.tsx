@@ -11,10 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { CronJobSpecOutput } from "../../../../api/types";
 import styles from "../index.module.less";
-import {
-  CHANNEL_ICONS,
-  CHANNEL_LABEL_KEYS,
-} from "../../../Agent/Channels/components/constants";
+import { sessionChannel } from "../../../../utils/sessionChannel";
 import {
   channelFromSessionKey,
   extractPromptFromJob,
@@ -30,6 +27,7 @@ const DISABLED_ACCENT = "#8c8c8c";
 interface CronJobCardProps {
   job: CronJob;
   timeZone: string;
+  onDetail: (job: CronJob) => void;
   onToggleEnabled: (job: CronJob) => void;
   onExecuteNow: (job: CronJob) => void;
   onEdit: (job: CronJob) => void;
@@ -39,6 +37,7 @@ interface CronJobCardProps {
 export function CronJobCard({
   job,
   timeZone,
+  onDetail,
   onToggleEnabled,
   onExecuteNow,
   onEdit,
@@ -53,10 +52,10 @@ export function CronJobCard({
     : Array.isArray(job.dispatch?.channel)
     ? job.dispatch.channel[0]
     : job.dispatch?.channel || "dashboard";
-  const icon = CHANNEL_ICONS[channel as keyof typeof CHANNEL_ICONS];
-  const label = CHANNEL_LABEL_KEYS[channel as keyof typeof CHANNEL_LABEL_KEYS]
-    ? t(CHANNEL_LABEL_KEYS[channel as keyof typeof CHANNEL_LABEL_KEYS])
-    : channel;
+  const { icon, label } =
+    job.task_type === "agent"
+      ? { icon: undefined, label: t("cronJobs.desktop.destination") }
+      : sessionChannel(channel, t);
   const prompt = extractPromptFromJob(job);
 
   const lastStatus =
@@ -71,6 +70,11 @@ export function CronJobCard({
   const taskType = job.task_type === "text" ? "text" : "agent";
 
   const moreMenuItems: MenuProps["items"] = [
+    {
+      key: "details",
+      label: t("common.viewDetail"),
+      onClick: () => onDetail(job),
+    },
     {
       key: "delete",
       label: t("common.delete"),
@@ -104,7 +108,20 @@ export function CronJobCard({
 
         {/* Title block */}
         <div className={styles.cronCardTitleBlock}>
-          <div className={styles.cronCardName}>{job.name || job.id}</div>
+          <button
+            type="button"
+            className={styles.cronCardName}
+            style={{
+              border: 0,
+              background: "none",
+              padding: 0,
+              cursor: "pointer",
+              textAlign: "start",
+            }}
+            onClick={() => onDetail(job)}
+          >
+            {job.name || job.id}
+          </button>
           <div className={styles.cronCardId}>
             <span className={styles.cronCardIdLabel}>ID</span>
             <span className={styles.cronCardIdValue}>{job.id}</span>
@@ -174,7 +191,9 @@ export function CronJobCard({
             }
             style={{ fontSize: 11, margin: 0 }}
           >
-            {lastStatus}
+            {t(`cronJobs.runStatus.${lastStatus}`, {
+              defaultValue: lastStatus,
+            })}
           </Tag>
         )}
       </div>

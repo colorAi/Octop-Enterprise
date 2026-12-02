@@ -62,37 +62,3 @@ export interface HeartbeatConfig {
   active_hours_start: string;
   active_hours_end: string;
 }
-
-export interface ProactiveConfig {
-  enabled: boolean;
-  every: string;
-  target: string;
-  // Backend serializes with by_alias=True → camelCase field names
-  cooldown_hours?: number;
-  cooldownHours?: number;
-  active_hours?: { start?: string; end?: string } | null;
-  activeHours?: { start?: string; end?: string } | null;
-  quiet_hours?: { start?: string; end?: string } | null;
-  quietHours?: { start?: string; end?: string } | null;
-  daily_analysis_time?: string;
-  dailyAnalysisTime?: string;
-}
-
-/** Proactive-care push config for the /api/agents/{id}/proactive-care endpoint. */
-export interface ProactiveCareConfig {
-  enabled: boolean;
-  /** Active-window start in HH:MM format, such as "09:00". */
-  active_hours_start: string;
-  /** Active-window end in HH:MM format, such as "22:00". */
-  active_hours_end: string;
-  /** Minimum interval between pushes, in integer hours, >= 1. */
-  min_interval_hours: number;
-  /** Maximum interval between pushes, in integer hours, >= min_interval_hours. */
-  max_interval_hours: number;
-  /**
-   * Episode filter.
-   * null or omitted = all episodes.
-   * { emotions: string[] } = filter by emotion ("positive" | "neutral" | "negative").
-   */
-  episode_filter?: { emotions: string[] } | null;
-}

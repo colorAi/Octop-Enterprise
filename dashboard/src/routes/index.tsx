@@ -1,5 +1,9 @@
 import { lazy } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { isCompanyDesktop } from "../api/desktopRuntime";
+import { useCurrentUser } from "../hooks/useCurrentUser";
+import { buildNavSections } from "../layouts/sidebarNav";
+import PageLoading from "../components/PageLoading";
 
 const ContactsPage = lazy(() => import("../pages/Contacts"));
 
@@ -9,17 +13,12 @@ const CronJobsPage = lazy(() => import("../pages/Control/CronJobs"));
 const ConnectorsPage = lazy(() => import("../pages/Agent/Connectors"));
 const SkillPackagesPage = lazy(() => import("../pages/SkillPackages"));
 const KnowledgeBasesPage = lazy(() => import("../pages/KnowledgeBases"));
-const BridgePage = lazy(() => import("../pages/Settings/Bridge"));
 const DevicesPage = lazy(() => import("../pages/Settings/Devices"));
 const LocalWorkspacePage = lazy(() => import("../pages/Settings/Workspace"));
 const PersonalizationPage = lazy(
   () => import("../pages/Agent/Personalization"),
 );
-const ACPPage = lazy(() => import("../pages/Agent/ACP"));
 const TokenUsagePage = lazy(() => import("../pages/Control/TokenUsage"));
-
-// Lazy-loaded pages — Control
-const RemoteDesktopPage = lazy(() => import("../pages/Control/RemoteDesktop"));
 
 // Lazy-loaded pages — Settings
 const ModelsPage = lazy(() => import("../pages/Settings/Models"));
@@ -35,8 +34,18 @@ const AdminPluginsPage = lazy(() => import("../pages/Admin/Plugins"));
 const AgentConfigPage = lazy(() => import("../pages/Agent/Config"));
 
 // Misc
-const PwaDebugPage = lazy(() => import("../pages/PwaDebug"));
 const NotFoundPage = lazy(() => import("../components/NotFoundPage"));
+
+function DashboardHome() {
+  const user = useCurrentUser();
+  if (!user) return <PageLoading />;
+  if (isCompanyDesktop()) return <Navigate to="/chat" replace />;
+  if (user.role === "admin") return <Navigate to="/experts" replace />;
+  const available = buildNavSections(user).flatMap((section) => section.items);
+  const landing =
+    available.find((item) => item.key !== "personalization") ?? available[0];
+  return <Navigate to={landing.path} replace />;
+}
 
 function RedirectPreserveSearch({ to }: { to: string }) {
   const location = useLocation();
@@ -62,35 +71,20 @@ export const pathToKey: Record<string, string> = {
   "/connectors": "connectors",
   "/skill-packages": "skill-packages",
   "/knowledge-bases": "knowledge-bases",
-  "/bridge": "bridge",
   "/personalization": "personalization",
   "/personalization/skills": "personalization",
   "/personalization/tools": "personalization",
   "/personalization/plugins": "personalization",
   "/personalization/subagents": "personalization",
-  "/personalization/channels": "channels",
-  "/personalization/mbti": "personalization",
   "/personalization/memory": "personalization",
   "/skills": "personalization",
   "/token-usage": "token-usage",
   "/agent-config": "agent-config",
   // Control
-  "/acp": "acp",
-  "/channels": "channels",
   "/workbench": "workbench",
-  "/workbench/terminal": "workbench",
   "/workbench/browser": "workbench",
-  "/terminal": "workbench",
   "/remote-browser": "workbench",
-  "/remote-desktop": "remote-desktop",
-  "/remote-desktop/desktop": "remote-desktop",
-  "/remote-desktop/phone": "remote-desktop",
-  "/remote-desktop/phone/screen": "remote-desktop",
-  "/remote-desktop/phone/shell": "remote-desktop",
-  "/remote-phone": "remote-desktop",
-  "/remote-android": "remote-desktop",
   "/subagents": "personalization",
-  "/mbti": "personalization",
   "/memory": "personalization",
   // Admin
   "/admin/models": "models",
@@ -109,15 +103,8 @@ export const FULLSCREEN_PATHS = new Set([
   "/messages",
   "/contacts",
   "/workbench",
-  "/workbench/terminal",
   "/workbench/browser",
   "/chat",
-  "/remote-desktop",
-  "/remote-desktop/desktop",
-  "/remote-desktop/phone",
-  "/remote-desktop/phone/screen",
-  "/remote-desktop/phone/shell",
-  "/remote-phone",
 ]);
 
 /**
@@ -129,13 +116,7 @@ export const SELF_HEADER_PATHS = new Set<string>([]);
 export const MOBILE_FULLSCREEN_PATHS = new Set<string>([]);
 
 export function isWorkbenchPath(pathname: string): boolean {
-  return pathname === "/workbench" || pathname.startsWith("/workbench/");
-}
-
-export function isRemoteDesktopPath(pathname: string): boolean {
-  return (
-    pathname === "/remote-desktop" || pathname.startsWith("/remote-desktop/")
-  );
+  return pathname === "/workbench" || pathname === "/workbench/browser";
 }
 
 export function isPersonalizationPath(pathname: string): boolean {
@@ -149,8 +130,7 @@ export function resolveSelectedKey(pathname: string): string {
   if (pathname.startsWith("/messages/") || pathname.startsWith("/contacts/"))
     return "contacts";
   if (pathname.startsWith("/chat/")) return "chat";
-  if (pathname.startsWith("/workbench/")) return "workbench";
-  if (pathname.startsWith("/remote-desktop/")) return "remote-desktop";
+  if (isWorkbenchPath(pathname)) return "workbench";
   if (pathname.startsWith("/personalization/")) return "personalization";
   return "";
 }
@@ -177,11 +157,6 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/connectors", element: <ConnectorsPage /> },
   { path: "/skill-packages", element: <SkillPackagesPage /> },
   { path: "/knowledge-bases", element: <KnowledgeBasesPage /> },
-  { path: "/bridge", element: <BridgePage /> },
-  {
-    path: "/personalization/acp",
-    element: <RedirectPreserveSearch to="/acp" />,
-  },
   { path: "/personalization/*", element: <PersonalizationPage /> },
   {
     path: "/skills",
@@ -190,43 +165,16 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/token-usage", element: <TokenUsagePage /> },
 
   // Control (RequirePermission via pathPermissionKeys in MainLayout)
-  { path: "/acp", element: <ACPPage /> },
-  {
-    path: "/channels",
-    element: <RedirectPreserveSearch to="/personalization/channels" />,
-  },
-  // Workbench (terminal + browser) is keep-alive mounted in MainLayout.
+  // Browser workbench is keep-alive mounted in MainLayout.
   { path: "/workbench", element: null },
-  { path: "/workbench/terminal", element: null },
   { path: "/workbench/browser", element: null },
-  {
-    path: "/terminal",
-    element: <RedirectPreserveSearch to="/workbench/terminal" />,
-  },
   {
     path: "/remote-browser",
     element: <RedirectPreserveSearch to="/workbench/browser" />,
   },
-  { path: "/remote-desktop", element: <RemoteDesktopPage /> },
-  { path: "/remote-desktop/desktop", element: <RemoteDesktopPage /> },
-  { path: "/remote-desktop/phone", element: <RemoteDesktopPage /> },
-  { path: "/remote-desktop/phone/screen", element: <RemoteDesktopPage /> },
-  { path: "/remote-desktop/phone/shell", element: <RemoteDesktopPage /> },
-  {
-    path: "/remote-phone",
-    element: <RedirectPreserveSearch to="/remote-desktop/phone" />,
-  },
-  {
-    path: "/remote-android",
-    element: <Navigate to="/remote-desktop/phone" replace />,
-  },
   {
     path: "/subagents",
     element: <RedirectPreserveSearch to="/personalization/subagents" />,
-  },
-  {
-    path: "/mbti",
-    element: <RedirectPreserveSearch to="/personalization/mbti" />,
   },
   {
     path: "/memory",
@@ -261,43 +209,15 @@ export const routeConfigs: RouteConfig[] = [
     path: "/admin/voice",
     element: <Navigate to="/admin/models?tab=voice" replace />,
   },
-  {
-    path: "/admin/updates",
-    element: <Navigate to="/admin/advanced?tab=updates" replace />,
-  },
 
   // Legacy redirects — keeps old bookmarks working
   { path: "/admin/storage", element: <Navigate to="/admin/backend" replace /> },
-  { path: "/orca/cron", element: <Navigate to="/tasks" replace /> },
-  { path: "/orca/channels", element: <Navigate to="/channels" replace /> },
-  {
-    path: "/orca/admin/users",
-    element: <Navigate to="/admin/users" replace />,
-  },
-  {
-    path: "/orca/admin/audit",
-    element: <Navigate to="/admin/security?tab=audit" replace />,
-  },
-  { path: "/octop/cron", element: <Navigate to="/tasks" replace /> },
-  { path: "/octop/channels", element: <Navigate to="/channels" replace /> },
-  {
-    path: "/octop/admin/users",
-    element: <Navigate to="/admin/users" replace />,
-  },
-  {
-    path: "/octop/admin/audit",
-    element: <Navigate to="/admin/security?tab=audit" replace />,
-  },
   {
     path: "/advanced-settings",
     element: <Navigate to="/admin/advanced" replace />,
   },
   { path: "/environments", element: <Navigate to="/admin/advanced" replace /> },
   { path: "/agent-config", element: <AgentConfigPage /> },
-  {
-    path: "/updates",
-    element: <Navigate to="/admin/advanced?tab=updates" replace />,
-  },
   {
     path: "/plugins",
     element: <Navigate to="/admin/plugins" replace />,
@@ -306,7 +226,6 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/cron-jobs", element: <Navigate to="/tasks" replace /> },
 
   // Misc
-  { path: "/pwa-debug", element: <PwaDebugPage /> },
-  { path: "/", element: <Navigate to="/chat" replace /> },
+  { path: "/", element: <DashboardHome /> },
   { path: "*", element: <NotFoundPage /> },
 ];

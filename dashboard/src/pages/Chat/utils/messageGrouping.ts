@@ -3,6 +3,7 @@ import type { ChatMessage } from "../hooks/useChat";
 export interface MessageGroup {
   isGroup: boolean;
   messages: ChatMessage[];
+  stopped?: boolean;
 }
 
 /** Roles that belong to an assistant ReAct turn (must not split the group). */
@@ -190,7 +191,11 @@ export function groupConsecutiveAssistantMessages(
       currentGroup.push(msg);
     } else {
       if (currentGroup.length > 0) {
-        groups.push({ isGroup: true, messages: currentGroup });
+        groups.push({
+          isGroup: true,
+          messages: currentGroup,
+          ...(msg.localStoppedTaskId ? { stopped: true } : {}),
+        });
         currentGroup = [];
       }
       groups.push({ isGroup: false, messages: [msg] });

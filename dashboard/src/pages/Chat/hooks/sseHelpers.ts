@@ -26,6 +26,7 @@ export interface ToolCallData {
   artifact?: unknown;
   errorCode?: string;
   returnCode?: number;
+  resultUnconfirmed?: boolean;
   /** Owning plugin id when known (from tool index / SSE). */
   pluginId?: string;
 }
@@ -79,6 +80,8 @@ export interface ChatMessage {
   steerPending?: boolean;
   /** Created by this client and not yet reconciled with persisted history. */
   localPending?: boolean;
+  /** A terminal receipt from the desktop runtime, separate from the model's reply. */
+  localStoppedTaskId?: string;
   composerContext?: UserComposerContext;
   toolData?: ToolCallData;
   hitlData?: HitlRequestData;

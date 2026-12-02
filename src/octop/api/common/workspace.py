@@ -76,7 +76,7 @@ async def require_running_workspace(
         if exc.code is not ErrorCode.AGENT_NOT_RUNNING:
             raise
         state = str(getattr(row, "last_state", "") or "").strip().lower()
-        if state != "running":
+        if state not in {"running", "ready"}:
             raise
         assert server.app_runtime is not None
         fallback = server.app_runtime.agent_registry.workspace_for_agent(agent_id)

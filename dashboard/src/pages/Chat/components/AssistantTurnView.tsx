@@ -37,6 +37,7 @@ import { agentForwardContent } from "../../Messaging/forwardContent";
 
 interface AssistantTurnViewProps {
   messages: ChatMessage[];
+  stopped?: boolean;
   agentId?: string | null;
   isStreaming?: boolean;
   /** True while this assistant turn is still being generated (incl. between tool calls). */
@@ -136,6 +137,7 @@ function turnHasLiveSpeaker(
 
 export default function AssistantTurnView({
   messages: originalMessages,
+  stopped = false,
   agentId: agentIdProp,
   isTurnInProgress = false,
   liveSpeakers = [],
@@ -179,8 +181,8 @@ export default function AssistantTurnView({
   const hasPendingHitl = messages.some((m) => m.hitlData?.status === "pending");
 
   const splitOpts = useMemo(
-    () => ({ joinAnswerFragments: turnStreaming }),
-    [turnStreaming],
+    () => ({ joinAnswerFragments: turnStreaming || stopped }),
+    [turnStreaming, stopped],
   );
 
   const segmentProcess = useMemo(

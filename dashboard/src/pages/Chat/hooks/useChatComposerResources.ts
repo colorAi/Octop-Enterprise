@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { connectorsApi } from "../../../api/modules/connectors";
 import { providerApi } from "../../../api/modules/provider";
 import { preferencesApi } from "../../../api/modules/preferences";
@@ -42,6 +43,8 @@ import {
 import {
   DEFAULT_HITL_SESSION_POLICY,
   parseHitlSessionPolicy,
+  readDesktopHitlPolicy,
+  saveDesktopHitlPolicy,
   type HitlSessionPolicy,
 } from "../utils/hitlSessionPolicy";
 
@@ -62,12 +65,7 @@ export function useChatComposerResources(
     expert?.config?.conversation_mode,
   );
   const teamHost = isTeamAgent(expert);
-  const bridgeConnectionId =
-    expert?.bridge && expert.bridge_connection_id
-      ? expert.bridge_connection_id
-      : null;
-  const remoteBridge = Boolean(bridgeConnectionId);
-  const expertMcpServers = teamHost || remoteBridge ? [] : expert?.mcp_servers;
+  const expertMcpServers = teamHost ? [] : expert?.mcp_servers;
   const expertKnowledgeBaseIds = expert?.knowledge_base_ids;
   const expertMcpKey = (expertMcpServers ?? []).join("\0");
   const expertKbKey = (expertKnowledgeBaseIds ?? []).join("\0");
@@ -106,9 +104,30 @@ export function useChatComposerResources(
   const [conversationMode, setConversationMode] = useState<ConversationMode>(
     DEFAULT_CONVERSATION_MODE,
   );
-  const [hitlPolicy, setHitlPolicy] = useState<HitlSessionPolicy>(
-    DEFAULT_HITL_SESSION_POLICY,
+  const desktop = isCompanyDesktop();
+  const policyScope = JSON.stringify([
+    currentUserId,
+    resolvedAgentId,
+    activeThreadId,
+  ]);
+  const savedPolicy = useMemo(
+    () =>
+      desktop
+        ? readDesktopHitlPolicy(
+            currentUserId,
+            isNewSession ? null : activeThreadId,
+          )
+        : isNewSession
+        ? DEFAULT_HITL_SESSION_POLICY
+        : parseHitlSessionPolicy(stickyHitlPolicy),
+    [desktop, currentUserId, activeThreadId, isNewSession, stickyHitlPolicy],
   );
+  const [choice, setChoice] = useState<{
+    scope: string;
+    policy: HitlSessionPolicy;
+  } | null>(null);
+  const hitlPolicy =
+    choice?.scope === policyScope ? choice.policy : savedPolicy;
   const [conversationOverrides, setConversationOverrides] = useState<
     Record<
       string,
@@ -187,12 +206,14 @@ export function useChatComposerResources(
   }, [isNewSession, stickyConversationMode, activeThreadId, expertDefaultMode]);
 
   useEffect(() => {
-    setHitlPolicy(
-      isNewSession
-        ? DEFAULT_HITL_SESSION_POLICY
-        : parseHitlSessionPolicy(stickyHitlPolicy),
+    setChoice((previous) =>
+      previous?.scope === policyScope ? previous : null,
     );
-  }, [isNewSession, stickyHitlPolicy, activeThreadId]);
+  }, [policyScope]);
+
+  useEffect(() => {
+    if (!desktop) setChoice(null);
+  }, [desktop, stickyHitlPolicy]);
 
   useEffect(() => {
     if (teamHost) {
@@ -202,52 +223,43 @@ export function useChatComposerResources(
     }
     let cancelled = false;
     const loadConnectors = () => {
-      void connectorsApi
-        .listInstances(remoteBridge ? resolvedAgentId : undefined)
-        .then((instances) => {
-          if (cancelled) return;
-          const options = (instances ?? [])
-            .filter((i) => i.status === "active" && i.has_credentials)
-            .map((i) => ({
-              mcp_server_name: i.mcp_server_name,
-              label:
-                !remoteBridge &&
-                currentUserId !== null &&
-                i.owner_user_id !== currentUserId
-                  ? `${i.display_name} · ${
-                      i.owner_display_name ||
-                      i.owner_username ||
-                      i.owner_user_id
-                    }`
-                  : i.display_name,
-              kind: i.kind,
-              default_open: remoteBridge
-                ? i.default_open === true
-                : i.default_open === true && i.owner_user_id === currentUserId,
-            }));
-          setChatConnectors(options);
-          const allowed = new Set(options.map((o) => o.mcp_server_name));
-          const defaults = withDefaultOpenKnowledgeBases(
-            options.filter((o) => o.default_open).map((o) => o.mcp_server_name),
-            expertMcpServers ?? [],
-          );
-          setSelectedConnectors((prev) =>
-            resolveInitialConnectors({
-              prev,
-              saved: resolvedAgentId
-                ? loadSavedConnectors(resolvedAgentId)
-                : [],
-              hasSaved: resolvedAgentId
-                ? hasSavedConnectors(resolvedAgentId)
-                : false,
-              defaults,
-              allowed,
-              ignorePrev: isNewSession && !composerTouchedRef.current,
-              ignoreSaved: isNewSession,
-              preferPrev: composerTouchedRef.current,
-            }),
-          );
-        });
+      void connectorsApi.listInstances().then((instances) => {
+        if (cancelled) return;
+        const options = (instances ?? [])
+          .filter((i) => i.status === "active" && i.has_credentials)
+          .map((i) => ({
+            mcp_server_name: i.mcp_server_name,
+            label:
+              currentUserId !== null && i.owner_user_id !== currentUserId
+                ? `${i.display_name} · ${
+                    i.owner_display_name || i.owner_username || i.owner_user_id
+                  }`
+                : i.display_name,
+            kind: i.kind,
+            default_open:
+              i.default_open === true && i.owner_user_id === currentUserId,
+          }));
+        setChatConnectors(options);
+        const allowed = new Set(options.map((o) => o.mcp_server_name));
+        const defaults = withDefaultOpenKnowledgeBases(
+          options.filter((o) => o.default_open).map((o) => o.mcp_server_name),
+          expertMcpServers ?? [],
+        );
+        setSelectedConnectors((prev) =>
+          resolveInitialConnectors({
+            prev,
+            saved: resolvedAgentId ? loadSavedConnectors(resolvedAgentId) : [],
+            hasSaved: resolvedAgentId
+              ? hasSavedConnectors(resolvedAgentId)
+              : false,
+            defaults,
+            allowed,
+            ignorePrev: isNewSession && !composerTouchedRef.current,
+            ignoreSaved: isNewSession,
+            preferPrev: composerTouchedRef.current,
+          }),
+        );
+      });
     };
     loadConnectors();
     const onFocus = () => loadConnectors();
@@ -258,14 +270,7 @@ export function useChatComposerResources(
       window.removeEventListener("focus", onFocus);
       window.removeEventListener(CONNECTORS_CHANGED_EVENT, loadConnectors);
     };
-  }, [
-    resolvedAgentId,
-    currentUserId,
-    isNewSession,
-    expertMcpKey,
-    teamHost,
-    remoteBridge,
-  ]);
+  }, [resolvedAgentId, currentUserId, isNewSession, expertMcpKey, teamHost]);
 
   useEffect(() => {
     if (teamHost) {
@@ -304,13 +309,8 @@ export function useChatComposerResources(
             )
             .map((base) => base.id);
           const allowed = new Set(bases.map((base) => base.id));
-          // Peer owner_user_id rarely matches local user id — for remote
-          // experts, treat default_open flags on the peer list as usable.
-          const bridgeDefaults = remoteBridge
-            ? bases.filter((base) => base.default_open).map((base) => base.id)
-            : ownedDefaults;
           const defaults = withDefaultOpenKnowledgeBases(
-            bridgeDefaults,
+            ownedDefaults,
             (expertKnowledgeBaseIds ?? []).filter((id) => allowed.has(id)),
           );
           setSelectedKnowledgeBaseIds((previous) => {
@@ -344,14 +344,7 @@ export function useChatComposerResources(
     return () => {
       cancelled = true;
     };
-  }, [
-    resolvedAgentId,
-    currentUserId,
-    isNewSession,
-    expertKbKey,
-    teamHost,
-    remoteBridge,
-  ]);
+  }, [resolvedAgentId, currentUserId, isNewSession, expertKbKey, teamHost]);
 
   useEffect(() => {
     let cancelled = false;
@@ -534,7 +527,13 @@ export function useChatComposerResources(
   const handleHitlPolicyChange = useCallback(
     (policy: HitlSessionPolicy, options?: { persist?: boolean }) => {
       const next = parseHitlSessionPolicy(policy);
-      setHitlPolicy(next);
+      setChoice({ scope: policyScope, policy: next });
+      if (desktop) {
+        if (activeThreadId && !isNewSession) {
+          saveDesktopHitlPolicy(currentUserId, activeThreadId, next);
+        }
+        return;
+      }
       if (activeThreadId) {
         syncSessionHitlPolicy(activeThreadId, next);
       }
@@ -549,7 +548,14 @@ export function useChatComposerResources(
         });
       }
     },
-    [activeThreadId, resolvedAgentId],
+    [
+      activeThreadId,
+      resolvedAgentId,
+      policyScope,
+      desktop,
+      isNewSession,
+      currentUserId,
+    ],
   );
 
   return {

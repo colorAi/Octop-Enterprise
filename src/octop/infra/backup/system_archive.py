@@ -43,6 +43,7 @@ from octop.infra.backup.snapshot import (
     snapshot_sqlite_file,
     upsert_users_into_pool,
 )
+from octop.infra.db.installation import inspect_database
 from octop.infra.db.migrate import _current_version, _max_discovered_version, run_migrations
 from octop.infra.db.pool import DatabasePool, SqlitePool
 from octop.infra.db.repos.agents import AgentRepo
@@ -171,11 +172,18 @@ def _build_manifest(
         AgentBackupEntry(
             agent_id=str(row.agent_id),
             name=str(row.name),
-            workspace_included=include_workspaces and not isolation_enabled(),
+            workspace_included=include_workspaces
+            and pool.dialect != "postgresql"
+            and not isolation_enabled(),
         )
         for row in agent_rows
     ]
+    installation_id = None
+    if pool.dialect == "postgresql":
+        with pool.connect() as conn:
+            installation_id = inspect_database(conn, paths.root)
     return BackupManifest(
+        installation_id=installation_id,
         manifest_version=MANIFEST_VERSION,
         octop_version=__version__,
         schema_version=schema_version,
@@ -193,7 +201,6 @@ def _build_manifest(
         includes_chats=include_chats,
         includes_company_runtime_skills=(paths.root / _COMPANY_SKILLS_DIR).is_dir(),
         external_components=["desktop_projects", "external_secrets"]
-        + (["sandbox_volumes"] if isolation_enabled() else [])
         + (
             ["communication_database", "communication_media"]
             if os.environ.get("OCTOP_IM_URL")
@@ -312,7 +319,7 @@ def create_system_backup(
                     )
                 if include_config and env_path.is_file():
                     tf.add(root / _CONFIG_DIR / "env", arcname=f"{_CONFIG_DIR}/env")
-                if include_workspaces and not isolation_enabled():
+                if include_workspaces and pool.dialect != "postgresql" and not isolation_enabled():
                     for row in agent_rows:
                         agent_id = str(row.agent_id)
                         try:
@@ -472,6 +479,23 @@ def restore_system_backup(
         extracted = Path(tmp) / "extracted"
         _extract_archive(source, extracted)
         manifest = _extract_manifest_from_dir(extracted)
+        if pool.dialect == "postgresql" and (
+            manifest.octop_version != __version__
+            or manifest.schema_version != _max_discovered_version("postgresql")
+        ):
+            raise OctopError(
+                ErrorCode.BACKUP_SCHEMA_INCOMPATIBLE,
+                "Restore an Enterprise backup with the matching application version and schema.",
+                status=400,
+                details={"archive_version": manifest.octop_version, "runtime_version": __version__},
+            )
+        if pool.dialect == "postgresql":
+            with pool.connect() as conn:
+                installation_id = inspect_database(conn, paths.root)
+            if not installation_id or manifest.installation_id != installation_id:
+                raise OctopError(
+                    ErrorCode.INSTALLATION_MISMATCH, "backup belongs to another installation"
+                )
         if (
             (paths.root / "history_v2.required").exists()
             or (paths.root / "history_v2.sqlite").exists()

@@ -25,7 +25,6 @@ import { useHiddenSharedExperts } from "../hooks/useHiddenSharedExperts";
 import SessionChannelIcon from "./SessionChannelIcon";
 import SessionWorkStatusIcon from "./SessionWorkStatusIcon";
 import SharedExpertHint from "./SharedExpertHint";
-import RemoteExpertHint from "./RemoteExpertHint";
 import TeamChatBadge from "./TeamChatBadge";
 import { useSessionWorkIds } from "../hooks/useSessionWorkIds";
 import { useDesktopProjects } from "../../../context/DesktopProjectsContext";
@@ -241,7 +240,6 @@ const SessionItem = memo(function SessionItem({
 
 interface AgentCardProps {
   agent: OctopAgent;
-  historyMode: boolean;
   sessions: Session[];
   activeId: string | null;
   searchQuery: string;
@@ -263,7 +261,6 @@ interface AgentCardProps {
 
 function ActiveAgentCard({
   agent,
-  historyMode,
   sessions,
   activeId,
   searchQuery,
@@ -304,7 +301,7 @@ function ActiveAgentCard({
   }, [searchQuery, onFetchAllSessions]);
 
   const showExpandMore = hasMore && !searchQuery.trim();
-  const sessionsEnabled = historyMode || isAgentChatReady(agent.state);
+  const sessionsEnabled = isAgentChatReady(agent.state);
 
   return (
     <div
@@ -340,24 +337,21 @@ function ActiveAgentCard({
               </div>
               <TeamChatBadge agent={agent} />
               <SharedExpertHint agent={agent} />
-              <RemoteExpertHint agent={agent} />
             </div>
             <AgentUnreadBadge count={agent.unread_count ?? 0} />
-            {!historyMode && (
-              <button
-                type="button"
-                className={styles.agentNewChatBtn}
-                disabled={agent.history_only}
-                aria-label={t("chatWelcome.newChat")}
-                title={t("chatWelcome.newChat")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewChat(agent.agent_id);
-                }}
-              >
-                <MessageSquarePlus size={14} strokeWidth={1.75} aria-hidden />
-              </button>
-            )}
+            <button
+              type="button"
+              className={styles.agentNewChatBtn}
+              disabled={agent.history_only}
+              aria-label={t("chatWelcome.newChat")}
+              title={t("chatWelcome.newChat")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onNewChat(agent.agent_id);
+              }}
+            >
+              <MessageSquarePlus size={14} strokeWidth={1.75} aria-hidden />
+            </button>
             {onHide ? (
               <button
                 type="button"
@@ -390,7 +384,7 @@ function ActiveAgentCard({
           </div>
         ) : sessions.length === 0 ? (
           <div className={styles.agentCardSessionsEmpty}>
-            {historyMode ? t("chat.noSavedHistory") : t("chat.noSessionsYet")}
+            {t("chat.noSessionsYet")}
           </div>
         ) : filteredSessions.length === 0 ? (
           <div className={styles.agentCardSessionsEmpty}>
@@ -489,7 +483,6 @@ function InactiveAgentRow({
               </div>
               <TeamChatBadge agent={agent} />
               <SharedExpertHint agent={agent} />
-              <RemoteExpertHint agent={agent} />
             </div>
             <AgentUnreadBadge count={agent.unread_count ?? 0} />
             {onNewChat ? (
@@ -539,7 +532,6 @@ function InactiveAgentRow({
 
 interface SessionListProps {
   agents: OctopAgent[];
-  historyMode?: boolean;
   sessions: Session[];
   activeId: string | null;
   activeAgentId: string | null;
@@ -560,7 +552,6 @@ interface SessionListProps {
 
 export default function SessionList({
   agents,
-  historyMode = false,
   sessions,
   activeId,
   activeAgentId,
@@ -668,7 +659,6 @@ export default function SessionList({
                     <ActiveAgentCard
                       key={agent.agent_id}
                       agent={agent}
-                      historyMode={historyMode}
                       sessions={sessions}
                       activeId={activeId}
                       searchQuery={searchQuery}
@@ -696,9 +686,7 @@ export default function SessionList({
                     key={agent.agent_id}
                     agent={agent}
                     onSelect={() => onAgentSelect(agent.agent_id)}
-                    onNewChat={
-                      historyMode ? undefined : () => onNewChat(agent.agent_id)
-                    }
+                    onNewChat={() => onNewChat(agent.agent_id)}
                     onHide={
                       canHide(agent) ? () => hide(agent.agent_id) : undefined
                     }

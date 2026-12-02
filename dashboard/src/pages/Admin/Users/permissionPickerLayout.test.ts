@@ -5,14 +5,10 @@ const CATALOG = [
   "experts",
   "tasks",
   "token_usage",
-  "channels",
   "connectors",
   "skill_packages",
   "knowledge_bases",
-  "terminal",
   "browser",
-  "desktop",
-  "mobile",
   "users",
   "sso",
   "providers",
@@ -28,8 +24,6 @@ const CATALOG = [
   "voice",
   "observability",
   "backup",
-  "tls",
-  "update",
   "captcha",
 ].map((key) => ({ key, label: key }));
 
@@ -114,7 +108,7 @@ describe("buildPermissionPickerGroups", () => {
         blocks: [
           {
             kind: "chips",
-            keys: ["channels", "connectors", "skill_packages"],
+            keys: ["connectors", "skill_packages"],
           },
           {
             kind: "page",
@@ -127,20 +121,7 @@ describe("buildPermissionPickerGroups", () => {
       {
         id: "control",
         label: "nav.control",
-        blocks: [
-          {
-            kind: "page",
-            id: "workbench",
-            title: "nav.workbench",
-            keys: ["terminal", "browser"],
-          },
-          {
-            kind: "page",
-            id: "remote-desktop",
-            title: "nav.remoteDesktop",
-            keys: ["desktop", "mobile"],
-          },
-        ],
+        blocks: [{ kind: "chips", keys: ["browser"] }],
       },
       {
         id: "admin",
@@ -175,14 +156,7 @@ describe("buildPermissionPickerGroups", () => {
             kind: "page",
             id: "admin-advanced",
             title: "nav.adminAdvanced",
-            keys: [
-              "envs",
-              "observability",
-              "backup",
-              "tls",
-              "captcha",
-              "update",
-            ],
+            keys: ["envs", "observability", "backup", "captcha"],
           },
         ],
       },
@@ -198,7 +172,7 @@ describe("buildPermissionPickerGroups", () => {
         { id: "control" },
       ],
       items: [
-        { key: "channels", group: "c_abcdef01" },
+        { key: "connectors", group: "c_abcdef01" },
         { key: "models", group: "admin" },
         { key: "admin-users", group: "admin" },
         { key: "workbench", hidden: true },
@@ -219,7 +193,9 @@ describe("buildPermissionPickerGroups", () => {
         fixed: ["chat"],
       },
     ]);
-    expect(groups[1]?.blocks).toEqual([{ kind: "chips", keys: ["channels"] }]);
+    expect(groups[1]?.blocks).toEqual([
+      { kind: "chips", keys: ["connectors"] },
+    ]);
     expect(groups[2]?.blocks.map((block) => block.keys[0])).toEqual([
       "providers",
       "users",
@@ -228,11 +204,9 @@ describe("buildPermissionPickerGroups", () => {
       "envs",
     ]);
     expect(groups[3]?.blocks[0]).toMatchObject({
-      keys: ["connectors", "skill_packages"],
+      keys: ["skill_packages"],
     });
-    expect(
-      groups[4]?.blocks.map((block) => ("id" in block ? block.id : "")),
-    ).toEqual(["workbench", "remote-desktop"]);
+    expect(groups[4]?.blocks).toEqual([{ kind: "chips", keys: ["browser"] }]);
   });
 
   it("puts an unmapped permission in Other", () => {

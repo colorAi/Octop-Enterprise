@@ -306,7 +306,7 @@ class ConnectorService:
     def _save_custom_servers(self, user_id: int, servers: dict[str, Any]) -> dict[str, Any]:
         from octop.infra.backend.isolation import host_mcp, isolation_enabled
 
-        if isolation_enabled() and any(host_mcp(spec) for spec in servers.values()):
+        if isolation_enabled(self._config) and any(host_mcp(spec) for spec in servers.values()):
             raise ValueError(
                 "Host stdio connectors are disabled in employee isolation mode; use an HTTP connector"
             )
@@ -476,6 +476,8 @@ class ConnectorService:
         for inst in self._repo.list_visible(user_id):
             if is_custom_mcp_kind(inst.kind):
                 continue
+            if get_catalog_entry(inst.kind) is None:
+                continue
             config = ConnectorRepo.parse_config_json(inst)
             out.append(
                 {
@@ -520,6 +522,8 @@ class ConnectorService:
         for inst in self._repo.list_visible(user_id):
             if is_custom_mcp_kind(inst.kind):
                 continue
+            if get_catalog_entry(inst.kind) is None:
+                continue
             if inst.status != "active" or not inst.has_credentials:
                 continue
             names.append(inst.mcp_server_name)
@@ -539,6 +543,8 @@ class ConnectorService:
         names: list[str] = []
         for inst in self._repo.list_by_user(user_id):
             if is_custom_mcp_kind(inst.kind):
+                continue
+            if get_catalog_entry(inst.kind) is None:
                 continue
             if inst.status != "active" or not inst.has_credentials:
                 continue
@@ -605,16 +611,16 @@ class ConnectorService:
                     configs[shared_mcp_server_name(parent.instance_id, name)] = built
         from octop.infra.backend.isolation import host_mcp, isolation_enabled
 
-        return {
-            key: value
-            for key, value in configs.items()
-            if not isolation_enabled() or not host_mcp(value)
-        }
+        if isolation_enabled(self._config):
+            return {key: value for key, value in configs.items() if not host_mcp(value)}
+        return configs
 
-    async def mcp_configs_for_user(self, user_id: int) -> dict[str, Any]:
+    async def mcp_configs_for_user(
+        self, user_id: int, *, names: set[str] | None = None
+    ) -> dict[str, Any]:
         configs: dict[str, Any] = {}
         for inst in self._repo.list_visible(user_id):
-            if inst.status != "active":
+            if inst.status != "active" or (names is not None and inst.mcp_server_name not in names):
                 continue
             if is_custom_mcp_kind(inst.kind):
                 continue
@@ -640,7 +646,11 @@ class ConnectorService:
             ):
                 await self.ensure_fresh_custom_servers(parent.user_id)
         configs.update(self.custom_harness_configs(user_id))
-        return configs
+        return (
+            configs
+            if names is None
+            else {key: spec for key, spec in configs.items() if key in names}
+        )
 
     def verify_internal_token(self, instance_id: str, token: str) -> dict[str, Any] | None:
         creds = self.decrypt(instance_id)

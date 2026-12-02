@@ -30,16 +30,6 @@ _WEB_SEARCH_TOOLS: frozenset[str] = frozenset(
 )
 _MEDIA_TOOLS: frozenset[str] = frozenset({"generate_image", "generate_video"})
 _MEMORY_TOOLS: frozenset[str] = frozenset({"memory_search", "memory_get"})
-_MOBILE_TOOLS: frozenset[str] = frozenset(
-    {
-        "mobile_screenshot",
-        "mobile_tap",
-        "mobile_swipe",
-        "mobile_launch_app",
-        "mobile_ui_dump",
-        "mobile_handoff_to_user",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -64,7 +54,6 @@ BUILTIN_TOOL_CATALOG: tuple[BuiltinToolEntry, ...] = (
     BuiltinToolEntry("current_time", "misc"),
     BuiltinToolEntry("web_fetch", "web"),
     BuiltinToolEntry("browser_use", "web"),
-    BuiltinToolEntry("desktop_screenshot", "web"),
     BuiltinToolEntry("send_file_to_user", "misc"),
     BuiltinToolEntry("read_env_file", "misc"),
     BuiltinToolEntry("write_env_file", "misc"),
@@ -87,12 +76,6 @@ BUILTIN_TOOL_CATALOG: tuple[BuiltinToolEntry, ...] = (
     BuiltinToolEntry("cronjob_delete", "cron"),
     BuiltinToolEntry("cronjob_run_now", "cron"),
     BuiltinToolEntry("search_knowledge", "knowledge"),
-    BuiltinToolEntry("mobile_screenshot", "mobile"),
-    BuiltinToolEntry("mobile_tap", "mobile"),
-    BuiltinToolEntry("mobile_swipe", "mobile"),
-    BuiltinToolEntry("mobile_launch_app", "mobile"),
-    BuiltinToolEntry("mobile_ui_dump", "mobile"),
-    BuiltinToolEntry("mobile_handoff_to_user", "mobile"),
     BuiltinToolEntry("agent_list", "teams"),
     BuiltinToolEntry("ask_agent", "teams"),
 )
@@ -186,11 +169,8 @@ def builtin_tool_available(
     name: str,
     *,
     agent_cfg: Mapping[str, Any],
-    mobile_enabled: bool = False,
 ) -> bool:
     """Whether a catalog builtin is expected to be mounted for this agent."""
-    if name in _MOBILE_TOOLS:
-        return mobile_enabled
     if name in _MEMORY_TOOLS:
         mem = agent_cfg.get("memory")
         if isinstance(mem, dict) and isinstance(mem.get("memory_enabled"), bool):

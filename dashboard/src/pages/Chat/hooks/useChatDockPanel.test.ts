@@ -89,22 +89,6 @@ describe("useChatDockPanel tabs", () => {
     expect(result.current.dockOpen).toBe(false);
   });
 
-  it("toggleTerminalPanel opens terminal tab then closes dock when active", () => {
-    const { result } = renderHook(() => useChatDockPanel(false));
-    act(() => {
-      result.current.toggleTerminalPanel();
-    });
-    expect(result.current.dockOpen).toBe(true);
-    expect(result.current.activeTabId).toBe("terminal");
-    expect(result.current.openTabs.map((t) => t.id)).toEqual(["terminal"]);
-    act(() => {
-      result.current.toggleTerminalPanel();
-    });
-    expect(result.current.dockOpen).toBe(false);
-    // Closing the float button only hides the dock — tab stays for keep-alive.
-    expect(result.current.openTabs.map((t) => t.id)).toEqual(["terminal"]);
-  });
-
   it("ensureNoTrajectoryTab strips leftover trajectory tabs", () => {
     expect(
       ensureNoTrajectoryTab([
@@ -115,34 +99,6 @@ describe("useChatDockPanel tabs", () => {
     ).toEqual([
       { id: "files", kind: "files" },
       { id: "browser", kind: "browser" },
-    ]);
-  });
-
-  it("reopening terminal does not add another dock tab", () => {
-    const { result } = renderHook(() => useChatDockPanel(false));
-    act(() => {
-      result.current.toggleTerminalPanel();
-    });
-    act(() => {
-      result.current.toggleTerminalPanel();
-    });
-    act(() => {
-      result.current.toggleTerminalPanel();
-    });
-    expect(result.current.dockOpen).toBe(true);
-    expect(result.current.openTabs.map((t) => t.id)).toEqual(["terminal"]);
-  });
-
-  it("openTerminalTab adds and focuses the terminal tab", () => {
-    const { result } = renderHook(() => useChatDockPanel(false));
-    act(() => {
-      result.current.openBrowserTab();
-      result.current.openTerminalTab();
-    });
-    expect(result.current.activeTabId).toBe("terminal");
-    expect(result.current.openTabs.map((t) => t.id)).toEqual([
-      "browser",
-      "terminal",
     ]);
   });
 

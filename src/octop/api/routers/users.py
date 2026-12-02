@@ -14,7 +14,17 @@ from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.knowledge.access import KnowledgeAccess
 from octop.infra.users.identity import Role, User
 from octop.infra.users.model_access import ModelAccess
-from octop.infra.users.permissions import PERMISSIONS, effective_permissions
+from octop.infra.users.permissions import (
+    PERMISSIONS,
+    current_permission_keys,
+    effective_permissions,
+    permission_keys_for_edit,
+)
+from octop.infra.users.profile_avatar import (
+    clean_avatar_icon,
+    delete_profile_avatar,
+    notify_user_avatar_changed,
+)
 from octop.infra.users.resource_policy import (
     normalize_max_agents,
     normalize_token_quota,
@@ -165,7 +175,7 @@ def _row_to_dict(r: Any, policy: Any | None = None, server: Any = None) -> dict[
         "login_locked_until": locked_until if locked else 0,
         "login_retry_after_seconds": retry_after,
         "created_at": int(r.created_at),
-        "permissions": list(getattr(r, "permissions", None) or []),
+        "permissions": current_permission_keys(getattr(r, "permissions", None) or []),
         "role_name": getattr(r, "role_name", None) or None,
         "avatar_icon": getattr(r, "avatar_icon", None) or None,
         "avatar_url": _user_avatar_url(server, int(r.id)) if server is not None else None,
@@ -198,7 +208,6 @@ def _resolve_role_template(
 ) -> tuple[str, str, list[str], list[tuple[str, str]]]:
     """Return ``(role_id, role_name, permissions, policies)`` for a template id."""
     from octop.infra.db.repos.user_roles import UserRoleRepo
-    from octop.infra.users.permissions import PERMISSIONS
 
     cleaned = (role_id or "").strip()
     if not cleaned:
@@ -208,7 +217,7 @@ def _resolve_role_template(
         raise OctopError(ErrorCode.NOT_FOUND, "role not found")
     if role.is_admin:
         return role.user_role_id, role.user_role_name, [], []
-    permissions = [key for key in role.permissions if key in PERMISSIONS]
+    permissions = current_permission_keys(role.permissions)
     return role.user_role_id, role.user_role_name, permissions, list(role.policies)
 
 
@@ -418,8 +427,11 @@ async def create_user(
         email=body.email,
         permissions=permissions,
         role_name=role_name,
+        actor=actor.username,
     )
-    await server.user_manager.set_resource_policy(user.username, **policy_kwargs)
+    await server.user_manager.set_resource_policy(
+        user.username, actor=actor.username, **policy_kwargs
+    )
     row = server.user_manager.get_row(user.id)
     assert row is not None
     return _row_to_dict(row, server.services.user_policy_repo.list_for_user(row.id), server)
@@ -453,20 +465,22 @@ async def _batch_apply_one(
         )
     try:
         if action == "enable":
-            await server.user_manager.enable(row.username)
+            await server.user_manager.enable(row.username, actor=actor.username)
         elif action == "disable":
-            await server.user_manager.disable(row.username)
+            await server.user_manager.disable(row.username, actor=actor.username)
         elif action == "delete":
-            await server.user_manager.remove(row.username)
+            await server.user_manager.remove(row.username, actor=actor.username)
         elif action == "set_token_quota":
             await server.user_manager.set_resource_policy(
                 row.username,
                 token_quota=token_quota,
+                actor=actor.username,
             )
         elif action == "set_max_agents":
             await server.user_manager.set_resource_policy(
                 row.username,
                 max_agents=max_agents,
+                actor=actor.username,
             )
         else:
             return _batch_fail(
@@ -641,33 +655,13 @@ async def patch_user(
         raise OctopError(
             ErrorCode.FORBIDDEN, "only administrators may assign knowledge to employees"
         )
-    if body.model_access is not None:
-        if not actor.is_admin or target_role == Role.ADMIN:
-            raise OctopError(
-                ErrorCode.FORBIDDEN, "only administrators may assign models to employees"
-            )
-        await management_read(
-            server,
-            ModelAccess(server.services).validate,
-            user_id,
-            body.model_access.model_refs,
-            body.model_access.expected_revision,
-            target_role=target_role,
-        )
-    knowledge_access = KnowledgeAccess(server.services)
-    knowledge_ids = (
-        await management_read(
-            server,
-            knowledge_access.validate,
-            user_id,
-            body.knowledge_base_ids,
-            target_role=target_role,
-        )
-        if body.knowledge_base_ids is not None
-        else None
-    )
+    if body.model_access is not None and (not actor.is_admin or target_role == Role.ADMIN):
+        raise OctopError(ErrorCode.FORBIDDEN, "only administrators may assign models to employees")
+    permissions = role_template[2] if role_template is not None else None
     if body.permissions is not None:
-        _assert_can_assign(actor, body.permissions)
+        permissions = permission_keys_for_edit(body.permissions)
+    if permissions is not None:
+        _assert_can_assign(actor, permissions)
         # An administrator account keeps full access. The form stores that as
         # an empty permission list, which is not a removal of user management.
         stays_admin = target_role == Role.ADMIN
@@ -676,65 +670,36 @@ async def patch_user(
                 server,
                 actor=actor,
                 target_user_id=user_id,
-                new_permissions=body.permissions,
+                new_permissions=permissions,
             )
     if role_template is not None:
-        role_id, template_name, template_perms, template_policies = role_template
-        if user_id == actor.id and role_id != Role.ADMIN:
+        if user_id == actor.id and target_role != Role.ADMIN:
             raise OctopError(ErrorCode.FORBIDDEN, "cannot demote yourself")
-        _require_admin_to_grant_admin(actor, role_id)
-        await server.user_manager.set_role(row.username, role_id)
-        if "role_name" not in body.model_fields_set:
-            server.services.user_repo.set_role_name(user_id, template_name)
-        if body.permissions is None:
-            await server.user_manager.set_permissions(
-                row.username,
-                [] if role_id == Role.ADMIN else template_perms,
-            )
-        # Always replace policies from the new template; body fields overlay below.
-        await server.user_manager.set_resource_policy(
-            row.username, **_policy_kwargs_replace_from_pairs(template_policies)
-        )
-    if body.display_name is not None:
-        await server.user_manager.set_display_name(row.username, body.display_name)
-    if "email" in body.model_fields_set:
-        await server.user_manager.set_email(row.username, body.email)
-    if body.disabled is True:
-        await server.user_manager.disable(row.username)
-    elif body.disabled is False:
-        await server.user_manager.enable(row.username)
-    if body.permissions is not None:
-        await server.user_manager.set_permissions(row.username, body.permissions)
+        _require_admin_to_grant_admin(actor, target_role)
+    fields = body.model_dump(include={"display_name", "email", "disabled"}, exclude_unset=True)
+    if role_template is not None:
+        fields.update(role=target_role, role_name=role_template[1])
+    if permissions is not None:
+        fields["permissions"] = permissions
     if "role_name" in body.model_fields_set:
-        server.services.user_repo.set_role_name(user_id, _clean_role_name(body.role_name))
+        fields["role_name"] = _clean_role_name(body.role_name)
     if "avatar_icon" in body.model_fields_set:
-        from octop.infra.users.profile_avatar import (
-            clean_avatar_icon,
-            delete_profile_avatar,
-            notify_user_avatar_changed,
-        )
-
-        server.services.user_repo.set_avatar_icon(user_id, clean_avatar_icon(body.avatar_icon))
+        fields["avatar_icon"] = clean_avatar_icon(body.avatar_icon)
+    policies = _policy_kwargs_replace_from_pairs(role_template[3]) if role_template else {}
+    policies.update(_policy_kwargs_from_body(body))
+    updated = await server.user_manager.edit_profile(
+        user_id,
+        fields,
+        policies=policies,
+        knowledge_ids=body.knowledge_base_ids,
+        model_access=(body.model_access.model_refs, body.model_access.expected_revision)
+        if body.model_access
+        else None,
+        actor=actor.username,
+    )
+    if "avatar_icon" in fields:
         delete_profile_avatar(server.services.paths.user_avatars_dir, str(user_id))
         await notify_user_avatar_changed(server.services, user_id)
-    policy_kwargs = _policy_kwargs_from_body(body)
-    if policy_kwargs:
-        await server.user_manager.set_resource_policy(row.username, **policy_kwargs)
-    if knowledge_ids is not None:
-        await management_read(
-            server, knowledge_access.set, user_id, knowledge_ids, actor=actor.username
-        )
-    if body.model_access is not None:
-        await management_read(
-            server,
-            ModelAccess(server.services).set,
-            user_id,
-            body.model_access.model_refs,
-            body.model_access.expected_revision,
-            actor=actor.username,
-        )
-    updated = server.user_manager.get_row(user_id)
-    assert updated is not None
     from octop.api.routers.client_config import notify_config_changed
 
     await notify_config_changed(server, user_id)
@@ -748,27 +713,27 @@ async def patch_user(
 @router.post("/{user_id}/unlock-login", status_code=204, summary="Clear login lockout")
 async def unlock_user_login(
     user_id: int,
-    _: Any = Depends(require_permission("users")),
+    actor: Any = Depends(require_permission("users")),
     server: Any = Depends(get_server),
 ) -> None:
     """Clear failed-login counter and temporary lock for a user."""
     row = server.user_manager.get_row(user_id)
     if row is None:
         raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-    await server.user_manager.unlock_login(row.username)
+    await server.user_manager.unlock_login(row.username, actor=actor.username)
 
 
 @router.post("/{user_id}/reset-password", status_code=204)
 async def reset_password(
     user_id: int,
     body: ResetPasswordBody,
-    _: Any = Depends(require_permission("users")),
+    actor: Any = Depends(require_permission("users")),
     server: Any = Depends(get_server),
 ) -> None:
     row = server.user_manager.get_row(user_id)
     if row is None:
         raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-    await server.user_manager.reset_password(row.username, body.new_password)
+    await server.user_manager.reset_password(row.username, body.new_password, actor=actor.username)
 
 
 @router.delete("/{user_id}", status_code=204)
@@ -782,7 +747,7 @@ async def delete_user(
     row = server.user_manager.get_row(user_id)
     if row is None:
         raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-    await server.user_manager.remove(row.username)
+    await server.user_manager.remove(row.username, actor=actor.username)
     from octop.infra.users.profile_avatar import delete_profile_avatar
 
     delete_profile_avatar(server.services.paths.user_avatars_dir, str(user_id))

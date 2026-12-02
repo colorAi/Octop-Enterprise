@@ -36,7 +36,7 @@ from octop.infra.backup.store import (
 )
 from octop.infra.backup.system_archive import create_system_backup, restore_system_backup
 from octop.infra.db.pool import DatabasePool
-from octop.infra.db.repos.audit import ACTOR_ADMIN
+from octop.infra.db.repos.audit import ACTOR_SYSTEM
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.paths import PathLayout
 
@@ -350,7 +350,7 @@ async def restore_backup_file(
         )
         await _rehydrate_runtime_after_restore(server)
     server.services.audit_repo.write(
-        actor=getattr(user, "username", None) or ACTOR_ADMIN,
+        actor=getattr(user, "username", None) or ACTOR_SYSTEM,
         action="backup.restore",
         target=safe,
         payload=str(result),

@@ -149,6 +149,31 @@ export function mergeHistoryWithLocalTail(
   }
 
   const base = [...olderPrefix, ...loaded];
+  // A refresh may have started before the desktop's terminal receipt reached
+  // the company. Keep that confirmed local turn until the same receipt arrives.
+  const stop = current.at(-1);
+  if (
+    stop?.localStoppedTaskId &&
+    stop.localPending &&
+    !loadedIds.has(stop.id)
+  ) {
+    const userId = `${stop.localStoppedTaskId}_user`;
+    const local = current.findIndex((m) => m.id === userId);
+    const saved = base.findIndex((m) => m.id === userId);
+    if (local >= 0 && saved >= 0) {
+      const users = new Set(
+        current
+          .slice(local)
+          .filter((m) => m.role === "user")
+          .map((m) => m.id),
+      );
+      if (
+        base.slice(saved + 1).every((m) => m.role !== "user" || users.has(m.id))
+      ) {
+        return [...base.slice(0, saved + 1), ...current.slice(local + 1)];
+      }
+    }
+  }
   if (pending >= 0) {
     const anchor = current[overlapBeforePending];
     const afterAnchor = anchor

@@ -48,7 +48,7 @@ Navigation guide for AI coding agents working in this repository.
 
 **Octop** — self-hosted AI assistant platform (multi-user, multi-agent).
 One Python wheel: FastAPI backend + React dashboard + Click CLI.
-Base mode needs no external queue or services beyond an LLM provider. Enterprise mode also uses PostgreSQL, the Go communication service, and Docker isolation; see `docker/enterprise/README.md`.
+Base mode needs no external queue or services beyond an LLM provider. Enterprise mode uses PostgreSQL, the Go communication service and server workspaces isolated by expert. Employee file and code tasks run on the desktop client. See `docker/enterprise/README.md`.
 
 ## 3. Tech stack
 
@@ -232,18 +232,22 @@ New agents additionally keep system-scoped files under `{workspace}/.octop/` (e.
 
 **Chat attachments:** Dashboard uploads go to `{workspace}/inbound/` via `api/common/attachments.py` + `api/routers/uploads.py`, not a separate `~/.octop/uploads/` store.
 
-**Database:** SQLite and PostgreSQL share one schema. Add or change tables via a numbered pair
-`infra/db/migrations/00N_description.sql` **and** `00N_description.pg.sql`, then bump the
-version assertion in `tests/unit/db/test_db_pool.py` (currently `v == 36`). Rebuilds that SQLite
-cannot express as `ALTER` live in `infra/db/migrate.py` helpers and must stay idempotent.
+**Database:** PostgreSQL is the sole production database for the Octop Enterprise server.
+The 1.1 deployment requires fresh application and communication databases and data directories.
+Validate the installation identity before any writes. Recover 1.0.x backups with their original
+version. Restore a complete 1.1 installation with its matching release, keys and files.
+Migrations `001`–`036` are paired `.sql` (SQLite) and `.pg.sql` (PostgreSQL), freezing SQLite at
+`v == 36` (`tests/unit/db/test_db_pool.py`) for desktop local caches and legacy unit tests.
+Starting at `037`, server control-plane schema changes use PostgreSQL-only migrations
+`infra/db/migrations/03N_description.pg.sql` (currently `v == 37`). Do **not** add `.sql` SQLite
+pairs for `037+`. Server entrypoints (`octop run`, `octop init`, `/api/setup/*database`) reject
+SQLite unless `OCTOP_ALLOW_SQLITE_FOR_TESTS=1` is set by test fixtures.
 
-Unreleased schema work on `main` **folds into the current unreleased `00N`**, not a new
-`00N+1`. Only cut a new number after that version has shipped (or after a local DB at `N` would
+Unreleased schema work on `main` **folds into the current unreleased `03N`**, not a new
+`03N+1`. Only cut a new number after that version has shipped (or after a local DB at `N` would
 otherwise skip the change). `_schema_version` is an applied-migration watermark, not a changelog
-of every edit. The numbered SQL pair is the canonical v(N-1)→vN DDL (including table rebuilds);
-`migrate.py` helpers must stay equivalent and idempotent for SQLite `ADD COLUMN` and for
-databases whose recorded version skipped the file. Do not re-apply a RENAME rebuild just to
-clamp `_schema_version`.
+of every edit. Note that `_split_pg_sql` splits on `;\s*\n`, so PL/pgSQL `$$ ... $$` function
+bodies in `.pg.sql` files must keep internal semicolons on a single line (matching `029`/`036`/`037`).
 
 Resource tables (API-visible entities: `agents`, `channels`, `threads`, `cron_jobs`,
 `knowledge_bases`, `knowledge_documents`, `skill_packages`, `published_experts`, …) use:

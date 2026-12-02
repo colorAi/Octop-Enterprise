@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import os
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
-from octop.infra.backend.isolation import isolation_enabled
 from octop.infra.company_runtime.maintenance import storage_summary
 from octop.infra.utils.asyncio import offload
 
@@ -20,18 +19,6 @@ def _database_ready(server: Any) -> bool:
             return bool(conn.execute("SELECT 1").fetchone()[0] == 1)
     except Exception:
         return False
-
-
-def _sandbox_ready() -> bool:
-    import docker
-
-    client = cast(Any, docker).from_env(timeout=3)
-    try:
-        client.ping()
-        client.images.get(os.environ.get("OCTOP_SANDBOX_IMAGE", ""))
-        return True
-    finally:
-        client.close()
 
 
 async def readiness(server: Any) -> dict[str, Any]:
@@ -56,11 +43,6 @@ async def readiness(server: Any) -> dict[str, Any]:
                 checks["communication"] = response.status_code == 200
             except httpx.HTTPError:
                 pass
-    if isolation_enabled():
-        try:
-            checks["sandbox"] = await offload(_sandbox_ready)
-        except Exception:
-            checks["sandbox"] = False
     return {"ok": all(checks.values()), "checks": checks}
 
 

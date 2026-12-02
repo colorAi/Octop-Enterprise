@@ -12,8 +12,6 @@ from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import build_shared_services
 from octop.infra.gateway.gateway import Gateway
-from octop.infra.proactive.scheduler import ProactiveCareScheduler
-from octop.infra.proactive.service import ProactiveCareService
 from octop.infra.server import AppRuntime
 from octop.infra.users.manager import UserManager
 from octop.infra.utils.paths import PathLayout
@@ -44,24 +42,12 @@ def test_replace_services_retargets_user_and_provider_repos(tmp_path: Path) -> N
         repos=svc_a.repos,
         timezone=cfg_a.default_timezone,
     )
-    care = ProactiveCareService(
-        gateway=gateway,
-        care_push_repo=svc_a.repos.care_push_repo,
-        agent_manager=registry,
-        timezone=cfg_a.default_timezone,
-    )
-    sched = ProactiveCareScheduler(
-        care_service=care,
-        config_repo=svc_a.repos.proactive_care_config_repo,
-        session_repo=svc_a.repos.session_repo,
-    )
     users = UserManager(svc_a)
     rt = AppRuntime(
         agent_registry=registry,
         gateway=gateway,
         cron_manager=cron,
         user_manager=users,
-        proactive_scheduler=sched,
     )
 
     rt.replace_services(svc_b, cfg_b)

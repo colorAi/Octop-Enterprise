@@ -1,7 +1,8 @@
 FROM golang:1.27.2-bookworm AS build
 WORKDIR /src
+ARG GOPROXY=
 COPY go.mod go.sum ./
-RUN go mod download
+RUN if [ -n "$GOPROXY" ]; then export GOPROXY="$GOPROXY"; fi && go mod download
 COPY . .
 ARG TARGETOS
 ARG TARGETARCH

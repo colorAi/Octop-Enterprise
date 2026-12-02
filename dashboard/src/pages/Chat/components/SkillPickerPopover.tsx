@@ -1,11 +1,10 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Check, Import, Info } from "lucide-react";
+import { Check, Import } from "lucide-react";
 import SearchablePickerPanel, {
   pickerStyles,
 } from "../../../components/ChatPicker/SearchablePickerPanel";
-import { message } from "@/utils/antdMessage";
 import type { SkillSpec } from "../../Agent/Skills/useSkills";
 import {
   resolveSkillDisplayName,
@@ -20,7 +19,6 @@ interface SkillPickerPopoverProps {
   onSelectSkill: (slug: string) => void;
   onNavigateAway?: () => void;
   /** Bridge shadow session — manage actions live on the peer. */
-  remoteManaged?: boolean;
 }
 
 function SkillAvatar({ skill }: { skill: SkillSpec }) {
@@ -47,7 +45,6 @@ export default function SkillPickerPopover({
   activeSlugs = null,
   onSelectSkill,
   onNavigateAway,
-  remoteManaged = false,
 }: SkillPickerPopoverProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -87,24 +84,9 @@ export default function SkillPickerPopover({
       searchPlaceholder={t("chat.skillPickerSearch")}
       emptyMessage={t("chat.skillPickerEmpty")}
       width="wide"
-      footerIcon={
-        remoteManaged ? (
-          <Info size={15} aria-hidden />
-        ) : (
-          <Import size={15} aria-hidden />
-        )
-      }
-      footerLabel={
-        remoteManaged
-          ? t("chat.remoteExpert.manageOnPeer")
-          : t("skills.importSkills")
-      }
-      footerMuted={remoteManaged}
+      footerIcon={<Import size={15} aria-hidden />}
+      footerLabel={t("skills.importSkills")}
       onFooterClick={() => {
-        if (remoteManaged) {
-          message.info(t("chat.remoteExpert.manageToast"));
-          return;
-        }
         onNavigateAway?.();
         navigate("/personalization/skills");
       }}

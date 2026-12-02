@@ -18,8 +18,6 @@ import {
   listAgentSubagents,
   type AgentSubagentSummary,
 } from "../api/modules/subagents";
-import { teamsApi, type TeamMemberSummary } from "../api/modules/teams";
-import MbtiPersonaTag from "./MbtiPersonaTag";
 import { CopyableResourceId } from "./CopyableResourceId";
 import {
   ExpertIcon,
@@ -122,7 +120,6 @@ export default function AgentProfileDrawer({
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [agentSkills, setAgentSkills] = useState<SkillSummary[]>([]);
   const [subagents, setSubagents] = useState<AgentSubagentSummary[]>([]);
-  const [teamMembers, setTeamMembers] = useState<TeamMemberSummary[]>([]);
   const [viewingFile, setViewingFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState("");
   const [fileLoading, setFileLoading] = useState(false);
@@ -136,19 +133,18 @@ export default function AgentProfileDrawer({
   );
   const visibleTeamMembers = useMemo(
     () =>
-      teamMembers.map((member) => {
-        const found = agents.find((item) => item.agent_id === member.agent_id);
-        if (!found) return member;
+      (agent?.member_ids ?? []).map((id) => {
+        const member = agents.find((item) => item.agent_id === id);
         return {
-          ...member,
-          name: found.name || member.name,
-          color: found.color ?? member.color,
-          icon_name: found.icon_name ?? member.icon_name,
-          icon_url: found.icon_url ?? member.icon_url,
-          state: found.state || member.state,
+          agent_id: id,
+          name: member?.name || id,
+          state: member?.state,
+          color: member?.color,
+          icon_name: member?.icon_name,
+          icon_url: member?.icon_url,
         };
       }),
-    [teamMembers, agents],
+    [agent?.member_ids, agents],
   );
 
   const reloadSubagents = useCallback(async () => {
@@ -164,45 +160,24 @@ export default function AgentProfileDrawer({
   useEffect(() => {
     if (!open || !agent) return;
     let cancelled = false;
-    setLoading(true);
+    setFilesLoading(false);
     setDetail(null);
     setWorkspaceFiles([]);
     setAgentSkills([]);
     setSubagents([]);
-    setTeamMembers([]);
     setViewingFile(null);
     setFileContent("");
 
+    if (isTeamAgent(agent)) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     const load = async () => {
       try {
-        if (isTeamAgent(agent)) {
-          try {
-            const team = await teamsApi.get(agent.agent_id);
-            if (cancelled) return;
-            setDetail({
-              name: team.name,
-              description: team.description ?? null,
-            });
-            setTeamMembers(team.members);
-          } catch {
-            if (cancelled) return;
-            setDetail({
-              name: agent.name,
-              description: agent.description ?? null,
-            });
-            setTeamMembers(
-              (agent.member_ids ?? []).map((id) => ({
-                agent_id: id,
-                name: id,
-              })),
-            );
-          }
-        } else {
-          const ag = await request<AgentDetail>(`/agents/${agent.agent_id}`);
-          if (cancelled) return;
-          setDetail(ag);
-        }
+        const ag = await request<AgentDetail>(`/agents/${agent.agent_id}`);
         if (cancelled) return;
+        setDetail(ag);
         setLoading(false);
 
         if (isAgentChatReady(agent.state)) {
@@ -218,23 +193,21 @@ export default function AgentProfileDrawer({
               if (!cancelled) setFilesLoading(false);
             });
 
-          if (!isTeamAgent(agent)) {
-            void request<SkillSummary[]>(`/agents/${agent.agent_id}/skills`)
-              .then((skills) => {
-                if (!cancelled) setAgentSkills(workspaceSkills(skills));
-              })
-              .catch(() => {
-                if (!cancelled) setAgentSkills([]);
-              });
+          void request<SkillSummary[]>(`/agents/${agent.agent_id}/skills`)
+            .then((skills) => {
+              if (!cancelled) setAgentSkills(workspaceSkills(skills));
+            })
+            .catch(() => {
+              if (!cancelled) setAgentSkills([]);
+            });
 
-            void listAgentSubagents(agent.agent_id)
-              .then((rows) => {
-                if (!cancelled) setSubagents(rows);
-              })
-              .catch(() => {
-                if (!cancelled) setSubagents([]);
-              });
-          }
+          void listAgentSubagents(agent.agent_id)
+            .then((rows) => {
+              if (!cancelled) setSubagents(rows);
+            })
+            .catch(() => {
+              if (!cancelled) setSubagents([]);
+            });
         }
       } catch {
         if (!cancelled) setLoading(false);
@@ -356,7 +329,7 @@ export default function AgentProfileDrawer({
               agent.description ||
               t("chat.agentNoDescription")}
           </p>
-          {isTeam ? (
+          {isTeam && (
             <p
               style={{
                 margin: "10px 0 0",
@@ -367,21 +340,6 @@ export default function AgentProfileDrawer({
             >
               {t("chat.teamProfile.hostNote")}
             </p>
-          ) : (
-            <div
-              style={{
-                marginTop: 10,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                flexWrap: "wrap",
-              }}
-            >
-              <span style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
-                {t("experts.table.persona")}
-              </span>
-              <MbtiPersonaTag value={agent.persona_mbti} />
-            </div>
           )}
         </div>
 
@@ -442,106 +400,106 @@ export default function AgentProfileDrawer({
               )}
             </div>
           </div>
-        ) : null}
-
-        <div className={expertStyles.drawerSection}>
-          <Collapse
-            ghost
-            className={expertStyles.drawerCollapse}
-            defaultActiveKey={["config"]}
-            items={[
-              {
-                key: "config",
-                label: (
-                  <div className={styles.sectionTitleRow}>
-                    <div className={expertStyles.drawerSectionTitle}>
-                      {t("experts.configFiles", {
-                        count: workspaceFiles.length,
-                      })}
+        ) : (
+          <div className={expertStyles.drawerSection}>
+            <Collapse
+              ghost
+              className={expertStyles.drawerCollapse}
+              defaultActiveKey={["config"]}
+              items={[
+                {
+                  key: "config",
+                  label: (
+                    <div className={styles.sectionTitleRow}>
+                      <div className={expertStyles.drawerSectionTitle}>
+                        {t("experts.configFiles", {
+                          count: workspaceFiles.length,
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className={styles.viewMoreLink}
+                        disabled={!isAgentChatReady(agent.state)}
+                        title={
+                          isAgentChatReady(agent.state)
+                            ? undefined
+                            : t("workspace.requiresRunning")
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (!isAgentChatReady(agent.state)) return;
+                          setWorkspaceDrawerOpen(true);
+                        }}
+                      >
+                        {t("common.viewMore")}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className={styles.viewMoreLink}
-                      disabled={!isAgentChatReady(agent.state)}
-                      title={
-                        isAgentChatReady(agent.state)
-                          ? undefined
-                          : t("workspace.requiresRunning")
-                      }
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (!isAgentChatReady(agent.state)) return;
-                        setWorkspaceDrawerOpen(true);
-                      }}
-                    >
-                      {t("common.viewMore")}
-                    </button>
-                  </div>
-                ),
-                children: (
-                  <div className={expertStyles.fileList}>
-                    {filesLoading ? (
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "center",
-                          padding: "16px 0",
-                        }}
-                      >
-                        <Spin size="small" />
-                      </div>
-                    ) : workspaceFiles.length === 0 ? (
-                      <div
-                        style={{
-                          fontSize: 13,
-                          color: "var(--fn-text-tertiary)",
-                          padding: "8px 0",
-                        }}
-                      >
-                        {t("experts.noWorkspaceFiles")}
-                      </div>
-                    ) : (
-                      workspaceFiles.map((file) => {
-                        const basename = displayName(file);
-                        const meta = metaForFile(basename, t);
-                        return (
-                          <div key={file} className={expertStyles.fileItem}>
-                            <button
-                              type="button"
-                              className={expertStyles.fileItemMain}
-                              onClick={() => void openFileView(file)}
-                            >
-                              <div
-                                className={expertStyles.fileIcon}
-                                style={{
-                                  color: meta.color,
-                                  background: `${meta.color}1a`,
-                                }}
+                  ),
+                  children: (
+                    <div className={expertStyles.fileList}>
+                      {filesLoading ? (
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "center",
+                            padding: "16px 0",
+                          }}
+                        >
+                          <Spin size="small" />
+                        </div>
+                      ) : workspaceFiles.length === 0 ? (
+                        <div
+                          style={{
+                            fontSize: 13,
+                            color: "var(--fn-text-tertiary)",
+                            padding: "8px 0",
+                          }}
+                        >
+                          {t("experts.noWorkspaceFiles")}
+                        </div>
+                      ) : (
+                        workspaceFiles.map((file) => {
+                          const basename = displayName(file);
+                          const meta = metaForFile(basename, t);
+                          return (
+                            <div key={file} className={expertStyles.fileItem}>
+                              <button
+                                type="button"
+                                className={expertStyles.fileItemMain}
+                                onClick={() => void openFileView(file)}
                               >
-                                {meta.icon}
-                              </div>
-                              <div className={expertStyles.fileMeta}>
-                                <div className={expertStyles.fileLabel}>
-                                  {meta.label}
+                                <div
+                                  className={expertStyles.fileIcon}
+                                  style={{
+                                    color: meta.color,
+                                    background: `${meta.color}1a`,
+                                  }}
+                                >
+                                  {meta.icon}
                                 </div>
-                                <div className={expertStyles.filePath}>
-                                  {basename}
+                                <div className={expertStyles.fileMeta}>
+                                  <div className={expertStyles.fileLabel}>
+                                    {meta.label}
+                                  </div>
+                                  <div className={expertStyles.filePath}>
+                                    {basename}
+                                  </div>
                                 </div>
-                              </div>
-                              <span className={expertStyles.fileHint}>
-                                {t("common.view")}
-                              </span>
-                            </button>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                ),
-              },
-            ]}
-          />
-        </div>
+                                <span className={expertStyles.fileHint}>
+                                  {t("common.view")}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
 
         {!isTeam ? (
           <>

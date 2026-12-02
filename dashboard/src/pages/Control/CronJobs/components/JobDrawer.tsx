@@ -8,14 +8,12 @@ import {
   Button,
   Divider,
   Typography,
-  Alert,
 } from "antd";
 import { useTranslation } from "react-i18next";
 import type { FormInstance } from "antd";
 import { providerApi } from "../../../../api/modules/provider";
 import { connectorsApi } from "../../../../api/modules/connectors";
 import { octopThreadsApi } from "../../../../api/modules/octopThreads";
-import { isBridgeAgentId } from "../../../../utils/remoteExpert";
 import {
   buildDefaultFormValues,
   SCHEDULE_PRESETS,
@@ -88,8 +86,9 @@ export function JobDrawer({
   onSubmit,
 }: JobDrawerProps) {
   const { t } = useTranslation();
-  const remote = isBridgeAgentId(activeAgentId);
   const scheduleMode = Form.useWatch("_scheduleMode", form);
+  const taskType = Form.useWatch("task_type", form);
+  const isDesktopJob = taskType === "agent";
   const freshThread = Form.useWatch("fresh_thread", form);
 
   const [models, setModels] = useState<ModelPickerOption[]>([]);
@@ -98,9 +97,6 @@ export function JobDrawer({
     Array<{ label: string; value: string }>
   >([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [connectorOptions, setConnectorOptions] = useState<
-    Array<{ label: string; value: string }>
-  >([]);
   const [connectorsLoading, setConnectorsLoading] = useState(false);
   const [mailOptions, setMailOptions] = useState<
     Array<{ label: string; value: string }>
@@ -137,52 +133,62 @@ export function JobDrawer({
   }, [open, editingJob, cronTimezone, form]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !activeAgentId || !isDesktopJob) return;
+    let current = true;
+    setModels([]);
     setModelsLoading(true);
     void providerApi
       .listResolvedModels(activeAgentId)
-      .then((data) => setModels((data || []) as ModelPickerOption[]))
-      .catch(() => setModels([]))
-      .finally(() => setModelsLoading(false));
-  }, [open, activeAgentId]);
+      .catch(() => [])
+      .then((data) => {
+        if (!current) return;
+        setModels((data || []) as ModelPickerOption[]);
+        setModelsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [open, activeAgentId, isDesktopJob]);
 
   useEffect(() => {
-    if (!open || !activeAgentId) {
-      setSessionOptions([]);
-      return;
-    }
+    setSessionOptions([]);
+    if (!open || !activeAgentId || taskType !== "text" || freshThread) return;
+    let current = true;
     setSessionsLoading(true);
-    octopThreadsApi
+    void octopThreadsApi
       .list(activeAgentId, 100)
+      .catch(() => [])
       .then((threads) => {
+        if (!current) return;
         const seen = new Set<string>();
         const options: Array<{ label: string; value: string }> = [];
         for (const th of threads || []) {
           if (!th.session_key || seen.has(th.session_key)) continue;
           seen.add(th.session_key);
           const channel = channelFromSessionKey(th.session_key);
+          if (channel !== "dashboard" && channel !== "cli") continue;
           const title = th.title?.trim();
           options.push({
             value: th.session_key,
-            label: title
-              ? `${channel} · ${title}`
-              : `${channel} · ${th.session_key}`,
+            label: title || th.session_key,
           });
         }
         setSessionOptions(options);
-      })
-      .catch(() => setSessionOptions([]))
-      .finally(() => setSessionsLoading(false));
-  }, [open, activeAgentId]);
+        setSessionsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [open, activeAgentId, taskType, freshThread]);
 
   useEffect(() => {
     if (!open) {
-      setConnectorOptions([]);
+      setMailOptions([]);
       return;
     }
     setConnectorsLoading(true);
     void connectorsApi
-      .listInstances(remote ? activeAgentId : undefined)
+      .listInstances()
       .then((instances) => {
         setMailOptions(
           (instances || [])
@@ -197,27 +203,12 @@ export function JobDrawer({
               label: i.display_name || i.instance_id,
             })),
         );
-        setConnectorOptions(
-          (instances || [])
-            .filter((i) => i.status === "active" && i.has_credentials)
-            .map((i) => ({
-              value: i.mcp_server_name,
-              label: i.display_name?.trim()
-                ? `${i.display_name}${
-                    i.shared && i.owner_display_name
-                      ? ` · ${i.owner_display_name}`
-                      : ""
-                  } (${i.mcp_server_name})`
-                : i.mcp_server_name,
-            })),
-        );
       })
       .catch(() => {
-        setConnectorOptions([]);
         setMailOptions([]);
       })
       .finally(() => setConnectorsLoading(false));
-  }, [open, activeAgentId, remote]);
+  }, [open, activeAgentId]);
 
   const modelOptions = buildModelSelectOptions(
     models,
@@ -233,15 +224,6 @@ export function JobDrawer({
       onClose={onClose}
       destroyOnHidden
     >
-      {remote ? (
-        <Alert
-          type="info"
-          showIcon
-          message={t("chat.remoteExpert.editBanner")}
-          description={t("chat.remoteExpert.editTasks")}
-          style={{ marginBottom: 16 }}
-        />
-      ) : null}
       <Form
         form={form}
         layout="vertical"
@@ -424,64 +406,68 @@ export function JobDrawer({
 
         <Form.Item
           name="prompt"
-          label={t("cronJobs.form.agentPrompt")}
+          label={t(
+            isDesktopJob ? "cronJobs.form.agentPrompt" : "cronJobs.form.text",
+          )}
           rules={[
-            { required: true, message: t("cronJobs.form.agentPromptRequired") },
+            {
+              required: true,
+              message: t(
+                isDesktopJob
+                  ? "cronJobs.form.agentPromptRequired"
+                  : "cronJobs.pleaseInputText",
+              ),
+            },
             {
               max: CRON_PROMPT_MAX_LEN,
-              message: t("cronJobs.form.agentPromptTooLong", {
+              message: t("cronJobs.form.promptTooLong", {
                 max: CRON_PROMPT_MAX_LEN,
               }),
             },
           ]}
-          tooltip={t("cronJobs.form.agentPromptTooltip")}
+          tooltip={t(
+            isDesktopJob
+              ? "cronJobs.form.agentPromptTooltip"
+              : "cronJobs.form.textTooltip",
+          )}
         >
           <Input.TextArea
             rows={4}
             maxLength={CRON_PROMPT_MAX_LEN}
             showCount
-            placeholder={t("cronJobs.form.agentPromptPlaceholder")}
+            placeholder={t(
+              isDesktopJob
+                ? "cronJobs.form.agentPromptPlaceholder"
+                : "cronJobs.pleaseInputText",
+            )}
           />
         </Form.Item>
 
-        <Form.Item
-          name="model"
-          label={t("cronJobs.form.model")}
-          tooltip={t("cronJobs.form.modelTooltip")}
-          initialValue={MODEL_AUTO_VALUE}
-        >
-          <Select
-            showSearch
-            loading={modelsLoading}
-            options={modelOptions}
-            filterOption={(input, option) =>
-              (option?.label?.toString() || "")
-                .toLowerCase()
-                .includes(input.toLowerCase())
-            }
-          />
-        </Form.Item>
+        {isDesktopJob && (
+          <Form.Item
+            name="model"
+            label={t("cronJobs.form.model")}
+            tooltip={t("cronJobs.form.modelTooltip")}
+            initialValue={MODEL_AUTO_VALUE}
+          >
+            <Select
+              showSearch
+              loading={modelsLoading}
+              options={modelOptions}
+              filterOption={(input, option) =>
+                (option?.label?.toString() || "")
+                  .toLowerCase()
+                  .includes(input.toLowerCase())
+              }
+            />
+          </Form.Item>
+        )}
 
-        <Form.Item
-          name="mcp_servers"
-          label={t("cronJobs.form.connectors")}
-          tooltip={t("cronJobs.form.connectorsTooltip")}
-          extra={
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {t("cronJobs.form.connectorsHint")}
-            </Text>
-          }
-        >
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            loading={connectorsLoading}
-            placeholder={t("cronJobs.form.connectorsPlaceholder")}
-            options={connectorOptions}
-            optionFilterProp="label"
-          />
-        </Form.Item>
+        {isDesktopJob && (
+          <Typography.Paragraph type="secondary">
+            {t("cronJobs.desktop.bindAfterSave")}
+          </Typography.Paragraph>
+        )}
 
         <Form.Item
           name="fresh_thread"
@@ -498,7 +484,7 @@ export function JobDrawer({
           />
         </Form.Item>
 
-        {!freshThread && (
+        {!isDesktopJob && !freshThread && (
           <>
             <SectionHeader
               title={t("cronJobs.form.sectionRouting")}

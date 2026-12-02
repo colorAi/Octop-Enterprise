@@ -19,8 +19,12 @@ from octop.infra.agents.settings.tool_catalog import (
     normalize_tools_disabled,
 )
 from octop.infra.agents.teams import HOST_TOOLS_ALLOWED, is_team_agent
+from octop.infra.backend.isolation import isolation_enabled
+from octop.infra.company_runtime import DESKTOP_TOOL_NAMES
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.group_experts.policy import GROUP_SOURCE_TOOL_NAMES
 from octop.infra.server import OctopServer
+from octop.infra.utils.asyncio import offload
 from octop.infra.utils.locale import resolve_request_locale
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -62,6 +66,23 @@ class ToolSettingPatchBody(BaseModel):
     enabled: bool
     source: Literal["builtin", "plugin"] = "builtin"
     plugin_id: str | None = None
+
+
+async def _enterprise_builtin_categories(
+    server: OctopServer, owner: int | None
+) -> dict[str, str] | None:
+    if not isolation_enabled(server.config):
+        return None
+    assert server.services is not None
+    source = await offload(server.services.expert_assignment_repo.source)
+    categories = {
+        entry.name: entry.category
+        for entry in BUILTIN_TOOL_CATALOG
+        if entry.name in DESKTOP_TOOL_NAMES
+    }
+    if owner is not None and owner == source["source_user_id"]:
+        categories.update(dict.fromkeys(GROUP_SOURCE_TOOL_NAMES, "group_expert"))
+    return categories
 
 
 def _plugin_manager(server: OctopServer) -> Any:
@@ -175,33 +196,27 @@ async def get_tool_settings(
     locale = resolve_request_locale(request)
     agent_cfg = server.app_runtime.agent_registry.get_config(agent_id)
     disabled = set(normalize_tools_disabled(agent_cfg.get("tools_disabled")))
-    mobile_enabled = bool(server.config is not None and server.config.capabilities.mobile.enabled)
     team_host = is_team_agent(row)
 
     tools: list[ToolSettingsItem] = []
-    catalog = (
-        tuple(entry for entry in BUILTIN_TOOL_CATALOG if entry.name in HOST_TOOLS_ALLOWED)
-        if team_host
-        else BUILTIN_TOOL_CATALOG
-    )
-    for entry in catalog:
-        allowed = not team_host or entry.name in HOST_TOOLS_ALLOWED
-        disableable = (not team_host) and entry.name not in CRITICAL_TOOLS
+    categories = await _enterprise_builtin_categories(server, row.user_id)
+    for entry in BUILTIN_TOOL_CATALOG:
+        if team_host and entry.name not in HOST_TOOLS_ALLOWED:
+            continue
+        if categories is not None and entry.name not in categories:
+            continue
+        available = builtin_tool_available(entry.name, agent_cfg=agent_cfg)
+        disableable = not team_host and entry.name not in CRITICAL_TOOLS
         tools.append(
             ToolSettingsItem(
                 name=entry.name,
                 source="builtin",
-                category=entry.category,
+                category=entry.category if categories is None else categories[entry.name],
                 label=tool_display_name(entry.name, locale),
                 description=None,
-                enabled=allowed and (entry.name not in disabled if disableable else True),
+                enabled=available and entry.name not in disabled,
                 disableable=disableable,
-                available=allowed
-                and builtin_tool_available(
-                    entry.name,
-                    agent_cfg=agent_cfg,
-                    mobile_enabled=mobile_enabled,
-                ),
+                available=available,
                 plugin_id=None,
             )
         )
@@ -234,7 +249,12 @@ async def put_tool_settings(
         )
 
     registry = server.app_runtime.agent_registry
-    await registry.persist_tools_disabled(agent_id, set(body.disabled_builtin))
+    disabled = set(body.disabled_builtin)
+    categories = await _enterprise_builtin_categories(server, row.user_id)
+    if categories is not None:
+        existing = normalize_tools_disabled(registry.get_config(agent_id).get("tools_disabled"))
+        disabled = (disabled & categories.keys()) | (set(existing) - categories.keys())
+    await registry.persist_tools_disabled(agent_id, disabled)
 
     if body.plugins is not None:
         cfg = registry.get_config(agent_id)
@@ -274,6 +294,9 @@ async def patch_tool_setting(
             detail="team host tools are fixed to member dispatch",
         )
     if body.source == "builtin":
+        categories = await _enterprise_builtin_categories(server, row.user_id)
+        if categories is not None and name not in categories:
+            raise OctopError.localized(ErrorCode.NOT_FOUND)
         if name in CRITICAL_TOOLS:
             raise HTTPException(
                 status_code=400,

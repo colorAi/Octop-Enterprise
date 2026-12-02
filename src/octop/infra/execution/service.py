@@ -14,6 +14,7 @@ from typing import Any, Literal, cast
 
 from octop.infra.db.repos.execution import TERMINAL, ExecutionRepo
 from octop.infra.db.repos.execution import ExecutionConflict as ExecutionConflict
+from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.execution.notifications import ExecutionNotifications
 from octop.infra.utils.bounded_io import BoundedIO
 from octop.infra.utils.execution_context import execution_run_id
@@ -316,7 +317,9 @@ class ExecutionService:
                 )
                 break
         except BaseException as exc:
-            if active.model_failure == "rejected":
+            if active.model_failure == "rejected" or (
+                isinstance(exc, OctopError) and exc.code is ErrorCode.PERSONAL_EXPERT_DESKTOP_ONLY
+            ):
                 with suppress(Exception):
                     await self.io.run(self.repo.transition, *active.fence, "failed")
                     return
@@ -389,5 +392,7 @@ class ExecutionService:
         for task in self._loops:
             task.cancel()
         await asyncio.gather(*self._loops, return_exceptions=True)
+        with suppress(Exception):
+            await self.io.run(self.repo.relinquish_lease, self.node, self.incarnation)
         await self.notifications.close()
         await self.io.drain()

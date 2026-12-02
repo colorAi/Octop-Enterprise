@@ -7,7 +7,7 @@ This feature applies to the server web app and the Mac and Windows enterprise em
 ## Usage
 
 - After an administrator changes an employee's role, permissions or policy in user management, saving notifies that employee automatically.
-- After changing model access or other feature settings, the administrator can open **Application Settings → App Updates** in the left sidebar, enter an optional message in the **Employee client configuration updates** area, and select **Notify clients to update settings**.
+- After changing model access or other feature settings, the administrator can open **Application Settings → Client configuration** in the left sidebar, enter an optional message in the **Employee client configuration updates** area, and select **Notify clients to update settings**.
 - When **Company configuration update** appears, the employee selects **Update settings** to refresh the current interface, or **Later**. The program and local execution process keep running; no restart is needed.
 - Newly authorized feature entries are added to their default menu groups, compatible with previously saved layouts; entries hidden manually and the existing order are preserved.
 - The server always checks requests against current permissions. When the client receives a change it also synchronizes roles and permissions immediately; a delayed refresh does not retain revoked permissions.

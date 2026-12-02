@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import pytest_asyncio
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessageChunk, ToolMessage
 
 from octop.infra.company_runtime import runtime as runtime_module
 
 from .test_resilience import run_turn, runtime_for
-from .test_runtime import ToolModel, install_agent
+from .test_runtime import ToolModel, acquire, install_agent
 
 
 @pytest_asyncio.fixture
@@ -21,7 +21,7 @@ async def resource_closers(monkeypatch):
     closers = []
     for name, method in (
         ("ProjectBackend", "shutdown"),
-        ("HarnessAgent", "aclose"),
+        ("RuntimeEngine", "aclose"),
         ("LocalCheckpointSaver", "close"),
     ):
         factory = getattr(runtime_module, name)
@@ -127,6 +127,119 @@ async def test_pending_status_poll_cannot_interrupt_finalization(
 
 
 @pytest.mark.asyncio
+async def test_stop_saves_displayed_partial_without_replaying_a_tool(
+    company, tmp_path, monkeypatch
+):
+    server, client, _, _ = company
+    install_agent(server)
+    runtime, events = runtime_for(client, tmp_path)
+    displayed = asyncio.Event()
+
+    def emit(event):
+        events.append(event)
+        if event.get("data", {}).get("type") == "tool_call_chunk":
+            displayed.set()
+
+    async def stream(*args, **kwargs):
+        yield AIMessageChunk(content="", additional_kwargs={"reasoning_content": "Choose a format"})
+        yield AIMessageChunk(content="I can draw an SVG")
+        yield AIMessageChunk(
+            content="",
+            tool_call_chunks=[
+                {"name": "execute", "id": "unfinished", "index": 0, "args": '{"path":'}
+            ],
+        )
+        await asyncio.Event().wait()
+
+    runtime.emit = emit
+    monkeypatch.setattr(runtime_module.CompanyChatModel, "astream", stream)
+    try:
+        await runtime.start(
+            {"task_id": "task1", "thread_id": "thread1", "agent_id": "expert", "text": "Draw"}
+        )
+        worker = runtime.work["thread1"]
+        await asyncio.wait_for(displayed.wait(), 10)
+        await runtime.cancel({"thread_id": "thread1"})
+        await runtime.cancel({"thread_id": "thread1"})
+        await asyncio.wait_for(worker, 10)
+        done = [event for event in events if event["event"] == "done"]
+        assert len(done) == 1
+        assert (done[0]["status"], done[0]["task_id"]) == ("cancelled", "task1")
+        repo = server.services.company_runtime_repo
+        assert repo.stopped_turns("thread1", ["task1_user"]) == [
+            {
+                "task_id": "task1",
+                "after_message_id": "task1_user",
+                "content": [
+                    {"type": "thinking", "thinking": "Choose a format"},
+                    {"type": "text", "text": "I can draw an SVG"},
+                ],
+            }
+        ]
+        assert repo.stopped_turns("thread1", ["older"]) == []
+        rows, _ = server.services.thread_message_repo.page("thread1", limit=20)
+        assert [row.message_id for row in rows] == ["task1_user"]
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_stop_immediately_after_start_still_has_a_turn_and_a_terminal_receipt(
+    company, tmp_path
+):
+    server, client, _, _ = company
+    install_agent(server)
+    runtime, events = runtime_for(client, tmp_path)
+    try:
+        await runtime.start(
+            {"task_id": "quick", "thread_id": "thread1", "agent_id": "expert", "text": "Draw"}
+        )
+        worker = runtime.work["thread1"]
+        await runtime.cancel({"thread_id": "thread1"})
+        await asyncio.wait_for(worker, 10)
+        assert events[-1]["status"] == "cancelled"
+        assert server.services.company_runtime_repo.stopped_turns("thread1", ["quick_user"]) == [
+            {"task_id": "quick", "after_message_id": "quick_user", "content": []}
+        ]
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_stop_follows_steer_and_stays_on_its_original_page(company):
+    server, client, _, _ = company
+    install_agent(server)
+    repo = server.services.company_runtime_repo
+    for task, ids, status in [
+        ("old", ["old_user", "steer", "last"], "cancelled"),
+        ("next", ["next_user", "answer"], "completed"),
+    ]:
+        await acquire(client, task)
+        await client.request(
+            f"tasks/{task}/events",
+            {
+                "seq": 1,
+                "event_id": task + "_1",
+                "payload": {
+                    "kind": "messages",
+                    "messages": [
+                        {
+                            "type": "ai" if ident == ids[-1] else "human",
+                            "data": {"content": ident, "id": ident},
+                        }
+                        for ident in ids
+                    ],
+                },
+            },
+        )
+        repo.transition(task, status)
+    assert repo.stopped_turns("thread1", ["old_user", "steer"]) == []
+    assert repo.stopped_turns("thread1", ["last", "next_user", "answer"]) == [
+        {"task_id": "old", "after_message_id": "last", "content": []}
+    ]
+
+
+@pytest.mark.asyncio
 async def test_final_sync_keeps_task_running_until_done(company, tmp_path, monkeypatch):
     server, client, _, _ = company
     install_agent(server)
@@ -163,7 +276,7 @@ async def test_final_sync_keeps_task_running_until_done(company, tmp_path, monke
     ("factory", "method"),
     [
         (runtime_module.ProjectBackend, "shutdown"),
-        (runtime_module.HarnessAgent, "aclose"),
+        (runtime_module.RuntimeEngine, "aclose"),
         (runtime_module.LocalCheckpointSaver, "close"),
     ],
     ids=["backend", "agent", "saver"],

@@ -47,10 +47,18 @@ def _processor(
     trajectory_service: object | None,
     enable_trajectory: bool = True,
 ) -> GlobalProcessor:
+    from types import SimpleNamespace
+
+    from octop.config import DatabaseConfig, OctopConfig
+
     async def _stream(*_args: object, **_kwargs: object):
         yield dict(_TOOL_CHUNK)
 
     agent_manager = MagicMock()
+    agent_manager.octop_config = OctopConfig(database=DatabaseConfig(driver="sqlite"))
+    agent_manager._repos.user_repo.get.return_value = SimpleNamespace(
+        id=1, role="admin", disabled=False, locale="zh", preferences_json=None
+    )
     agent_manager.stream = _stream
     agent_manager.merge_turn_mcp_servers = MagicMock(return_value=None)
     agent_manager.prepare_chat_mcp = AsyncMock(return_value=[])

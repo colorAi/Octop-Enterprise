@@ -16,7 +16,6 @@ import {
   User,
 } from "lucide-react";
 import { api } from "../../api";
-import { bridgeApi } from "../../api/modules/bridge";
 import type {
   BrowserSession,
   DisplayEnvironment,
@@ -53,8 +52,6 @@ interface BrowserWorkspaceProps {
   hideHeaderRefresh?: boolean;
   /** Expose reconnect handler to the parent dock toolbar. */
   onRefreshReady?: (refresh: () => void) => void;
-  /** When set, sessions / handoff / screencast go through the peer Bridge. */
-  bridgeConnectionId?: string | null;
 }
 
 const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
@@ -65,7 +62,6 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
   onToggleBookmark,
   hideHeaderRefresh = false,
   onRefreshReady,
-  bridgeConnectionId = null,
 }) => {
   const { t } = useTranslation();
   // Viewport defaults to a fixed 1280×800 — suitable when the view is small
@@ -117,7 +113,6 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
     resolveViewport,
     defaultViewport: { width: 1440, height: 900 },
     onError: (msg) => showApiError(msg, t("browserViewer.connectFailed"), t),
-    bridgeConnectionId,
   });
 
   // Connect on mount and whenever the attached session or viewport mode
@@ -130,7 +125,7 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
       disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, vpMode, bridgeConnectionId]);
+  }, [sessionId, vpMode]);
 
   // Keep the URL bar in sync with the active tab — but never stomp while typing.
   useEffect(() => {
@@ -198,9 +193,7 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
     let cancelled = false;
     (async () => {
       try {
-        const resp = bridgeConnectionId
-          ? await bridgeApi.getBrowserSessions(bridgeConnectionId)
-          : await api.getSessions();
+        const resp = await api.getSessions();
         if (cancelled) return;
         if (resp.ok) {
           if (sessionId) {
@@ -220,7 +213,7 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, bridgeConnectionId]);
+  }, [sessionId]);
 
   const controlOwner: "agent" | "user" = session?.control_owner ?? "agent";
   const stateLabel = session?.state ?? "idle";
@@ -250,21 +243,14 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
       const sid = sessionId ?? sessionInfo?.session_id ?? session?.session_id;
       if (!sid) return;
       try {
-        const resp = bridgeConnectionId
-          ? await bridgeApi.browserHandoff(
-              bridgeConnectionId,
-              sid,
-              target,
-              "user_button",
-            )
-          : await api.handoff(sid, target, "user_button");
+        const resp = await api.handoff(sid, target, "user_button");
         if (resp.ok) setSession(resp.session as BrowserSession);
       } catch (err) {
         console.error("Handoff failed:", err);
         showApiError(err, t("browserWorkspace.handoffFailed"), t);
       }
     },
-    [sessionId, sessionInfo, session, bridgeConnectionId, t],
+    [sessionId, sessionInfo, session, t],
   );
 
   const handleRetry = useCallback(() => {

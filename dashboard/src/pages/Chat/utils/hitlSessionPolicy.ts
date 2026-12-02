@@ -29,6 +29,37 @@ export function parseHitlSessionPolicy(value: unknown): HitlSessionPolicy {
   return DEFAULT_HITL_SESSION_POLICY;
 }
 
+// WebView storage is local to this computer and company origin.
+export function readDesktopHitlPolicy(
+  userId: number | null,
+  threadId?: string | null,
+): HitlSessionPolicy {
+  if (userId == null || !threadId) return DEFAULT_HITL_SESSION_POLICY;
+  try {
+    const raw = localStorage.getItem(
+      `octop:local-approval:${userId}:${threadId}`,
+    );
+    return parseHitlSessionPolicy(raw ? JSON.parse(raw) : null);
+  } catch {
+    return DEFAULT_HITL_SESSION_POLICY;
+  }
+}
+
+export function saveDesktopHitlPolicy(
+  userId: number | null,
+  threadId: string,
+  policy: HitlSessionPolicy,
+): void {
+  if (userId == null) return;
+  const key = `octop:local-approval:${userId}:${threadId}`;
+  try {
+    if (policy.mode === "ask") localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(policy));
+  } catch {
+    // The current turn can still use the employee's explicit choice.
+  }
+}
+
 export function isHitlBypassPolicy(policy: HitlSessionPolicy): boolean {
   return policy.mode === "allow_all" || policy.mode === "allow_tools";
 }

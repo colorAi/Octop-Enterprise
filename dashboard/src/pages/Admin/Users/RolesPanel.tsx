@@ -41,8 +41,6 @@ import {
 import { request } from "../../../api/request";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { useCardTableView } from "../../../hooks/useCardTableView";
-import { fetchFilesystemDefaults } from "../../Experts/components/agentBackendForm";
-import { HOST_FS_ROOT } from "../../Experts/components/rootDirTree";
 import styles from "./index.module.less";
 import { ProfileAvatar, ProfileAvatarPicker } from "./ProfileAvatar";
 import {
@@ -77,8 +75,6 @@ export default function RolesPanel() {
   const [rows, setRows] = useState<UserRole[]>([]);
   const [loading, setLoading] = useState(false);
   const [permCatalog, setPermCatalog] = useState<PermissionCatalogItem[]>([]);
-  const [fsTreeRoots, setFsTreeRoots] = useState<string[]>([HOST_FS_ROOT]);
-  const [workspaceRootAllowed, setWorkspaceRootAllowed] = useState(true);
   const [editor, setEditor] = useState<UserRole | "new" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<RoleFormValues>();
@@ -112,19 +108,6 @@ export default function RolesPanel() {
     request<PermissionCatalogItem[]>("/users/permissions")
       .then(setPermCatalog)
       .catch(() => setPermCatalog([]));
-    fetchFilesystemDefaults()
-      .then((defaults) => {
-        setFsTreeRoots(
-          defaults.browse_roots?.length
-            ? defaults.browse_roots
-            : [defaults.tree_root],
-        );
-        setWorkspaceRootAllowed(!defaults.in_container);
-      })
-      .catch(() => {
-        setFsTreeRoots([HOST_FS_ROOT]);
-        setWorkspaceRootAllowed(true);
-      });
   }, [refresh]);
 
   const descriptionForForm = useCallback(
@@ -158,7 +141,6 @@ export default function RolesPanel() {
           user_role_id: "",
           description: "",
           permissions: [...baselinePermissions],
-          limit_workspace_root: false,
           limit_token_quota: false,
           limit_max_agents: false,
         }
@@ -167,12 +149,6 @@ export default function RolesPanel() {
           description: descriptionForForm(editor),
           permissions:
             editor.system_role === "admin" ? [] : [...editor.permissions],
-          limit_workspace_root: workspaceRootAllowed
-            ? Boolean(editor.workspace_root_dir)
-            : false,
-          workspace_root_dir: workspaceRootAllowed
-            ? editor.workspace_root_dir ?? undefined
-            : undefined,
           limit_token_quota: editor.token_quota != null,
           token_quota: editor.token_quota ?? undefined,
           limit_max_agents: editor.max_agents != null,
@@ -211,7 +187,12 @@ export default function RolesPanel() {
           user_role_name: values.name.trim(),
           description: values.description?.trim() || null,
           permissions: values.permissions ?? [],
-          policies: rolePoliciesFromForm(values, { workspaceRootAllowed }),
+          policies: [
+            ...editing.policies.filter(
+              (policy) => policy.name === "workspace_root_dir",
+            ),
+            ...rolePoliciesFromForm(values),
+          ],
         });
         message.success(t("adminUsers.roleUpdateSuccess"));
       } else {
@@ -220,7 +201,7 @@ export default function RolesPanel() {
           user_role_name: values.name.trim(),
           description: values.description?.trim() || null,
           permissions: values.permissions ?? [],
-          policies: rolePoliciesFromForm(values, { workspaceRootAllowed }),
+          policies: rolePoliciesFromForm(values),
         });
         if (pendingAvatar) {
           await userRolesApi.uploadAvatar(created.user_role_id, pendingAvatar);
@@ -321,10 +302,7 @@ export default function RolesPanel() {
         ) : (
           <div className={styles.roleCardGrid}>
             {rows.map((row) => {
-              const limited =
-                Boolean(row.workspace_root_dir) ||
-                row.token_quota != null ||
-                row.max_agents != null;
+              const limited = row.token_quota != null || row.max_agents != null;
               return (
                 <article key={row.user_role_id} className={styles.roleCard}>
                   <div className={styles.roleCardBody}>
@@ -461,9 +439,7 @@ export default function RolesPanel() {
               width: 140,
               render: (_, row) => {
                 const limited =
-                  Boolean(row.workspace_root_dir) ||
-                  row.token_quota != null ||
-                  row.max_agents != null;
+                  row.token_quota != null || row.max_agents != null;
                 return limited
                   ? t("adminUsers.rolePolicyLimited")
                   : t("adminUsers.rolePolicyUnlimited");
@@ -702,10 +678,7 @@ export default function RolesPanel() {
               >
                 <PermissionCheckboxPicker catalog={permCatalog} />
               </Form.Item>
-              <ResourcePolicyFields
-                fsTreeRoots={fsTreeRoots}
-                workspaceRootAllowed={workspaceRootAllowed}
-              />
+              <ResourcePolicyFields />
             </>
           )}
         </Form>

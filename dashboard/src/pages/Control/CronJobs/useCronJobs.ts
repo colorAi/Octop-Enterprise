@@ -32,7 +32,6 @@ export interface CronJobFormValues {
   model?: string;
   fresh_thread: boolean;
   session_key?: string | null;
-  mcp_servers?: string[];
 }
 
 function promptLabel(prompt: string, id: string): string {
@@ -82,10 +81,11 @@ function fromOctop(row: OctopCronRow, timezone: string): CronJob {
       octop_session_key: row.session_key,
       octop_model: row.model,
       octop_task_type: row.task_type,
-      octop_mcp_servers: row.mcp_servers ?? [],
       octop_last_run_at: row.last_run_at,
       octop_last_status: row.last_status,
       octop_last_error: row.last_error,
+      octop_trigger: row.trigger,
+      desktop_project_id: row.desktop_project_id,
     },
   };
 }
@@ -131,9 +131,6 @@ export function jobToFormValues(
       typeof meta.octop_session_key === "string"
         ? meta.octop_session_key
         : null,
-    mcp_servers: Array.isArray(meta.octop_mcp_servers)
-      ? (meta.octop_mcp_servers as string[])
-      : [],
     _scheduleMode: cronExpr.startsWith("agently:")
       ? "agently"
       : matchedPreset
@@ -164,11 +161,15 @@ function toOctopCreateBody(values: CronJobFormValues) {
     trigger: resolveCronExpression(values),
     prompt: values.prompt.trim(),
     task_type: values.task_type,
-    session_key: values.fresh_thread ? null : values.session_key || null,
+    session_key:
+      values.task_type === "agent" || values.fresh_thread
+        ? null
+        : values.session_key || null,
     fresh_thread: Boolean(values.fresh_thread),
     enabled: Boolean(values.enabled),
-    model: defaultModelFromForm(values.model),
-    mcp_servers: values.mcp_servers ?? [],
+    model:
+      values.task_type === "agent" ? defaultModelFromForm(values.model) : null,
+    mcp_servers: [],
   };
 }
 

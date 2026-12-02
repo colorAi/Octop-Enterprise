@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,8 +23,8 @@ import (
 
 const runtimeEventPrefix = "desktop:runtime:"
 
-func companyStateDir(base string, owner int64) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", base, owner)))
+func companyStateDir(base string, owner int64, installation string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s", base, owner, installation)))
 	return filepath.Join(octopHome(), "company-runtime", "accounts", hex.EncodeToString(sum[:]))
 }
 func parseRuntimeEvent(name, nonce string) (id, method string, params json.RawMessage, ok bool) {
@@ -35,7 +36,7 @@ func parseRuntimeEvent(name, nonce string) (id, method string, params json.RawMe
 		return
 	}
 	switch p[2] {
-	case "project_export", "project_import", "project_sync", "project_account_list", "project_attach", "project_continue", "project_relocate", "project_fork", "project_update", "project_status", "project_choose", "project_select", "project_create", "project_threads", "project_files", "project_read", "status", "refresh_status", "start", "cancel", "reveal", "reconcile", "preview_image", "steer", "steer_remove", "hitl_resume", "upload_artifact", "import_attachment":
+	case "schedule_bind", "project_export", "project_import", "project_sync", "project_account_list", "project_attach", "project_continue", "project_relocate", "project_fork", "project_update", "project_status", "project_choose", "project_select", "project_create", "project_threads", "project_files", "project_read", "status", "refresh_status", "start", "cancel", "reveal", "reconcile", "preview_image", "steer", "steer_remove", "hitl_resume", "hitl_set_policy", "upload_artifact", "import_attachment":
 	default:
 		return
 	}
@@ -45,12 +46,87 @@ func parseRuntimeEvent(name, nonce string) (id, method string, params json.RawMe
 	}
 	return p[1], p[2], json.RawMessage(raw), true
 }
+func runtimeTaskKey(taskID, threadID string) string {
+	if taskID != "" {
+		return "task:" + taskID
+	}
+	if threadID != "" {
+		return "thread:" + threadID
+	}
+	return ""
+}
+
+func (a *App) syncSleepGuardLocked() {
+	if a.sleep == nil {
+		return
+	}
+	want := (a.store != nil && a.store.get().PreventSleep) || len(a.activeRuntimeThreads) > 0
+	_ = a.sleep.set(want)
+}
+
+func (a *App) markRuntimeTaskActiveLocked(taskID, threadID string) {
+	key := runtimeTaskKey(taskID, threadID)
+	if key == "" {
+		return
+	}
+	if a.finishedRuntimeTasks != nil && a.finishedRuntimeTasks[key] {
+		return
+	}
+	if a.activeRuntimeThreads == nil {
+		a.activeRuntimeThreads = map[string]bool{}
+	}
+	a.activeRuntimeThreads[key] = true
+	a.syncSleepGuardLocked()
+}
+
+func (a *App) markRuntimeTaskDoneLocked(taskID, threadID string) {
+	if taskID != "" {
+		key := "task:" + taskID
+		delete(a.activeRuntimeThreads, key)
+		if a.finishedRuntimeTasks == nil {
+			a.finishedRuntimeTasks = map[string]bool{}
+		}
+		a.finishedRuntimeTasks[key] = true
+	}
+	if threadID != "" {
+		delete(a.activeRuntimeThreads, "thread:"+threadID)
+		delete(a.activeRuntimeThreads, threadID)
+	}
+	if len(a.activeRuntimeThreads) == 0 && len(a.finishedRuntimeTasks) > 1024 {
+		a.finishedRuntimeTasks = map[string]bool{}
+	}
+	a.syncSleepGuardLocked()
+}
+
+func (a *App) markRuntimeThreadActiveLocked(threadID string) {
+	a.markRuntimeTaskActiveLocked("", threadID)
+}
+
+func (a *App) markRuntimeThreadDoneLocked(threadID string) {
+	a.markRuntimeTaskDoneLocked("", threadID)
+}
+
+func (a *App) clearRuntimeTasksLocked() {
+	clear(a.activeRuntimeThreads)
+	clear(a.finishedRuntimeTasks)
+	a.syncSleepGuardLocked()
+}
+
+func (a *App) confirmRuntimeStart(process *companyruntime.Process, taskID, threadID string) {
+	a.companyMu.Lock()
+	defer a.companyMu.Unlock()
+	if a.companyRuntime == process && process.Alive() {
+		a.markRuntimeTaskActiveLocked(taskID, threadID)
+	}
+}
+
 func (a *App) stopCompanyRuntimeLocked() {
 	if a.companyRuntime != nil && a.window != nil && a.workspaceNonce != "" {
 		a.window.ExecJS(`(function(origin,nonce){if(location.origin===origin)window.__octopRuntimeEvent?.(nonce,{event:"runtime_exit",status:"unknown",error:"工作目录或账号已切换，本地任务已停止；请核对已生成文件。"});})(` + jsonString(a.companyPageOriginLocked()) + `,` + jsonString(a.workspaceNonce) + `)`)
 	}
 	a.runtimeEpoch++
 	a.projectStore, a.projectScope, a.projectSupported = nil, "", false
+	a.projectCapabilitiesKnown = false
 	if a.projectBrowser != nil {
 		a.projectBrowser.Close()
 		a.projectBrowser = nil
@@ -60,6 +136,7 @@ func (a *App) stopCompanyRuntimeLocked() {
 		a.companyRuntime = nil
 	}
 	a.runtimeArtifacts = map[string]bool{}
+	a.clearRuntimeTasksLocked()
 }
 func (a *App) dispatchRuntimeEvent(name string) {
 	a.companyMu.Lock()
@@ -93,6 +170,10 @@ func (a *App) performRuntimeAction(nonce, base, method string, params json.RawMe
 	if strings.HasPrefix(method, "project_") {
 		a.companyMu.Unlock()
 		return a.performProjectAction(nonce, base, method, params)
+	}
+	if method == "schedule_bind" {
+		a.companyMu.Unlock()
+		return nil, a.bindDesktopSchedule(nonce, base, params)
 	}
 	if method == "refresh_status" {
 		// A settings refresh must work before pairing a project and must never
@@ -183,9 +264,28 @@ func (a *App) performRuntimeAction(nonce, base, method string, params json.RawMe
 		return nil, errors.New("当前系统不支持打开文件位置")
 	}
 	a.companyMu.Unlock()
+	scheduled := method == "scheduled_start" // Internal timer delivery, never a WebView action.
+	if scheduled {
+		method = "start"
+	}
 	if method == "start" {
 		a.projectTaskMu.Lock()
 		defer a.projectTaskMu.Unlock()
+		if !scheduled {
+			var task struct {
+				ID string `json:"task_id"`
+			}
+			if json.Unmarshal(params, &task) == nil && strings.HasPrefix(task.ID, "sjob_") {
+				return nil, errors.New("invalid_schedule_occurrence")
+			}
+		}
+		if scheduled {
+			var err error
+			params, err = a.scheduledStartParams(nonce, base, params)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	if method == "status" {
 		var options struct {
@@ -240,7 +340,24 @@ func (a *App) performRuntimeAction(nonce, base, method string, params json.RawMe
 			}
 		}
 	}
-	return process.Request(ctx, method, params)
+	result, err := process.Request(ctx, method, params)
+	if err == nil && method == "start" {
+		var started struct {
+			TaskID   string `json:"task_id"`
+			ThreadID string `json:"thread_id"`
+		}
+		var reply struct {
+			TaskID string `json:"task_id"`
+		}
+		_ = json.Unmarshal(params, &started)
+		_ = json.Unmarshal(result, &reply)
+		taskID := reply.TaskID
+		if taskID == "" {
+			taskID = started.TaskID
+		}
+		a.confirmRuntimeStart(process, taskID, started.ThreadID)
+	}
+	return result, err
 }
 
 // Runtime verification and initialization must never hold the session lock:
@@ -258,17 +375,13 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 		a.companyMu.Unlock()
 		return nil, err
 	}
-	if (a.workspacePath == "" || a.workspaceGrant == nil || a.workspaceError != "") && method != "status" && !strings.HasPrefix(method, "project_") && a.companyRuntime == nil {
-		a.companyMu.Unlock()
-		return nil, errors.New("请先在设置中选择本地工作目录并授权；终端将使用当前系统用户权限，工作目录不是安全沙箱")
-	}
 	if a.companyRuntime == nil || !a.companyRuntime.Alive() {
-		if method == "cancel" || method == "hitl_resume" {
+		if method == "cancel" || method == "hitl_resume" || method == "hitl_set_policy" {
 			a.companyMu.Unlock()
 			return nil, errors.New("本地任务进程已退出；请核对文件和公司任务记录")
 		}
 		workspace, epoch := a.workspacePath, a.runtimeEpoch
-		authorized := a.workspaceGrant != nil && a.workspaceError == ""
+		authorized := !a.projectSupported && workspace != "" && a.workspaceError == ""
 		if !authorized {
 			workspace = ""
 		}
@@ -277,7 +390,7 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 		if err != nil {
 			return nil, err
 		}
-		stateDir := companyStateDir(base, identity.OwnerUserID)
+		stateDir := companyStateDir(base, identity.OwnerUserID, identity.InstallationID)
 		if err = os.MkdirAll(stateDir, 0700); err != nil {
 			return nil, errors.New("无法创建当前账号的本地运行目录")
 		}
@@ -298,11 +411,6 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 			return nil, err
 		}
 		events := make(chan companyruntime.Message, 512)
-		go func() {
-			for m := range events {
-				a.deliverRuntimeEvent(nonce, base, epoch, m)
-			}
-		}()
 		process, err := companyruntime.Start(pythonExe(root), filepath.Join(root, "launch.py"), stateDir, env, func(m companyruntime.Message) {
 			events <- m
 			if m.Event == "runtime_exit" {
@@ -315,8 +423,17 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 			readyCompanyPortable.invalidate(root)
 			return nil, errors.New("本地运行时无法启动，请重新安装包含完整工具的企业客户端")
 		}
+		if a.companyRuntime != nil {
+			// Its exit event may still be queued while the replacement starts.
+			a.clearRuntimeTasksLocked()
+		}
 		a.companyRuntime = process
-		go a.watchRuntimeIdentity(nonce, base, epoch, identity.ExpiresAt)
+		go func() {
+			for m := range events {
+				a.deliverRuntimeEvent(process, nonce, base, epoch, m)
+			}
+		}()
+		go a.watchRuntimeIdentity(process, nonce, base, epoch, identity.ExpiresAt)
 		a.companyMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		initial, err := process.Request(ctx, "initialize", map[string]any{"company_url": base, "credential": credential, "device_id": identity.DeviceID, "owner_user_id": identity.OwnerUserID, "workspace": workspace, "state_dir": stateDir, "execute_authorized": authorized})
@@ -325,7 +442,7 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 		if err != nil {
 			// Account/workspace changes deliberately stop the old process and
 			// must not invalidate otherwise unchanged shared tools.
-			exited := a.companyRuntime == process && !process.Alive()
+			exited := a.runtimeAccountCurrent(nonce, base, epoch) && !process.Alive()
 			if a.companyRuntime == process {
 				a.stopCompanyRuntimeLocked()
 			}
@@ -343,12 +460,12 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 		var status struct {
 			Capabilities []string `json:"capabilities"`
 		}
-		if json.Unmarshal(initial, &status) == nil {
-			a.projectSupported = false
-			for _, capability := range status.Capabilities {
-				if capability == "multi_project_v1" {
-					a.projectSupported = true
-				}
+		if json.Unmarshal(initial, &status) == nil && status.Capabilities != nil {
+			supported := slices.Contains(status.Capabilities, "multi_project_v1")
+			if err := a.setProjectModeLocked(supported); err != nil {
+				a.stopCompanyRuntimeLocked()
+				a.companyMu.Unlock()
+				return nil, err
 			}
 		}
 	}
@@ -356,10 +473,28 @@ func (a *App) ensureRuntimeProcess(nonce, base, method string, prepare func() (s
 	a.companyMu.Unlock()
 	return process, nil
 }
-func (a *App) deliverRuntimeEvent(nonce, base string, epoch uint64, m companyruntime.Message) {
+func (a *App) deliverRuntimeEvent(process *companyruntime.Process, nonce, base string, epoch uint64, m companyruntime.Message) {
 	a.companyMu.Lock()
 	defer a.companyMu.Unlock()
-	if a.workspaceNonce != nonce || a.companyURL != base || a.runtimeEpoch != epoch || a.window == nil {
+	if a.companyRuntime != process || !a.runtimeAccountCurrent(nonce, base, epoch) {
+		return
+	}
+	if m.Event == "chunk" {
+		a.markRuntimeTaskActiveLocked(m.TaskID, m.ThreadID)
+	} else if m.Event == "steer" {
+		var frame struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(m.Frame, &frame) == nil && (frame.Type == "turn.started" || frame.Type == "turn.resumed") {
+			a.markRuntimeTaskActiveLocked(m.TaskID, m.ThreadID)
+		}
+	} else if m.Event == "done" {
+		a.markRuntimeTaskDoneLocked(m.TaskID, m.ThreadID)
+	} else if m.Event == "runtime_exit" {
+		a.companyRuntime = nil
+		a.clearRuntimeTasksLocked()
+	}
+	if a.window == nil {
 		return
 	}
 	if m.Event == "done" && len(m.Artifacts) > 0 {
@@ -384,12 +519,12 @@ func (a *App) deliverRuntimeEvent(nonce, base string, epoch uint64, m companyrun
 	a.window.ExecJS(`(function(origin,nonce,event){if(location.origin===origin)window.__octopRuntimeEvent?.(nonce,event);})(` + jsonString(a.companyPageOriginLocked()) + `,` + jsonString(nonce) + `,` + string(data) + `)`)
 }
 
-func (a *App) watchRuntimeIdentity(nonce, base string, epoch uint64, expires int64) {
+func (a *App) watchRuntimeIdentity(process *companyruntime.Process, nonce, base string, epoch uint64, expires int64) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
 		a.companyMu.Lock()
-		if a.workspaceNonce != nonce || a.companyURL != base || a.runtimeEpoch != epoch || a.companyRuntime == nil || !a.companyRuntime.Alive() {
+		if a.companyRuntime != process || !a.runtimeAccountCurrent(nonce, base, epoch) || !process.Alive() {
 			a.companyMu.Unlock()
 			return
 		}

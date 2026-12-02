@@ -78,22 +78,3 @@ async def probe_provider_async(provider_id: int, *, model_id: str | None = None)
 
 def probe_provider(provider_id: int, *, model_id: str | None = None) -> dict[str, Any]:
     return asyncio.run(probe_provider_async(provider_id, model_id=model_id))
-
-
-async def test_channel_async(
-    agent_id: str, channel_id: str, *, locale: str = "zh"
-) -> dict[str, Any]:
-    from octop.infra.utils.locale import normalize_locale
-
-    loc = normalize_locale(locale)
-    async with embedded_runtime() as server:
-        assert server.app_runtime is not None
-        gateway = server.app_runtime.gateway
-        existing = gateway.get_channel(channel_id)
-        if existing is None or existing.agent_id != agent_id:
-            raise OctopError(ErrorCode.NOT_FOUND, "channel not found")
-        return await gateway.probe_channel(channel_id, locale=loc)
-
-
-def test_channel(agent_id: str, channel_id: str, *, locale: str = "zh") -> dict[str, Any]:
-    return asyncio.run(test_channel_async(agent_id, channel_id, locale=locale))

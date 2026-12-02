@@ -106,12 +106,8 @@ async def get_capabilities(
     server: Any = Depends(get_server),
 ) -> CapabilitiesResponse:
     """Return install-time host capabilities (always available when authenticated)."""
-    _ = user
-    cfg: OctopConfig = server.services.config
-    cap = cfg.capabilities.mobile
-    return CapabilitiesResponse(
-        mobile=MobileCapabilitiesResponse(enabled=cap.enabled, backend=cap.backend)
-    )
+    _ = (user, server)
+    return CapabilitiesResponse(mobile=MobileCapabilitiesResponse(enabled=False, backend="none"))
 
 
 class CaptchaPairView(BaseModel):

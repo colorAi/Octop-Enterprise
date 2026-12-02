@@ -111,10 +111,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         export UV_INDEX_URL="$PIP_INDEX_URL"; \
         if [ -n "$PIP_TRUSTED_HOST" ]; then export UV_INSECURE_HOST="$PIP_TRUSTED_HOST"; fi; \
     fi \
-    && uv sync --frozen --no-install-project --no-dev --extra browser --extra local-embedding
+    && UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-install-project --no-dev --extra local-embedding
 
-ENV PATH="/app/.venv/bin:$PATH" \
-    PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+ENV PATH="/app/.venv/bin:$PATH"
 
 COPY src/ ./src/
 COPY --from=frontend-builder /build/src/octop/dashboard/ ./src/octop/dashboard/
@@ -128,8 +127,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         export UV_INDEX_URL="$PIP_INDEX_URL"; \
         if [ -n "$PIP_TRUSTED_HOST" ]; then export UV_INSECURE_HOST="$PIP_TRUSTED_HOST"; fi; \
     fi \
-    && uv sync --frozen --no-dev --extra browser --extra local-embedding \
-    && apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev --extra local-embedding \
     && apt-get purge -y --auto-remove build-essential \
     && rm -rf /var/lib/apt/lists/* /tmp/*
 

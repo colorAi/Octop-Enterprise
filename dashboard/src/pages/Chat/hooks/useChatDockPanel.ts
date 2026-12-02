@@ -23,7 +23,6 @@ export type DockTab =
   | { id: "files"; kind: "files" }
   | { id: "workspace"; kind: "workspace" }
   | { id: "browser"; kind: "browser" }
-  | { id: "terminal"; kind: "terminal" }
   | { id: string; kind: "file"; path: string; agentId?: string }
   | {
       id: string;
@@ -110,7 +109,7 @@ function fallbackActiveId(
 }
 
 /**
- * Shared chat dock with tabbed file list / file viewers / browser / terminal.
+ * Shared chat dock with tabbed file list / file viewers / browser.
  */
 export function useChatDockPanel(
   isMobile: boolean,
@@ -232,15 +231,6 @@ export function useChatDockPanel(
     openDock();
   }, [openDock]);
 
-  const openTerminalTab = useCallback(() => {
-    setOpenTabs((prev) => {
-      if (prev.some((t) => t.id === "terminal")) return prev;
-      return [...prev, { id: "terminal", kind: "terminal" }];
-    });
-    setActiveTabId("terminal");
-    openDock();
-  }, [openDock]);
-
   const openKnowledgeCitation = useCallback(
     (citation: KnowledgeCitation) => {
       const kbId = citation.kbId?.trim();
@@ -296,7 +286,7 @@ export function useChatDockPanel(
 
   /** Toggle dock open/closed around a dedicated tab. */
   const toggleDockTab = useCallback(
-    (tab: Extract<DockTab, { kind: "browser" | "terminal" | "workspace" }>) => {
+    (tab: Extract<DockTab, { kind: "browser" | "workspace" }>) => {
       setDockOpen((prevOpen) => {
         if (prevOpen && activeTabId === tab.id) {
           return false;
@@ -321,10 +311,6 @@ export function useChatDockPanel(
 
   const toggleBrowserPanel = useCallback(() => {
     toggleDockTab({ id: "browser", kind: "browser" });
-  }, [toggleDockTab]);
-
-  const toggleTerminalPanel = useCallback(() => {
-    toggleDockTab({ id: "terminal", kind: "terminal" });
   }, [toggleDockTab]);
 
   const closeTab = useCallback((id: DockTabId) => {
@@ -388,8 +374,6 @@ export function useChatDockPanel(
     toggleWorkspacePanel,
     openBrowserTab,
     toggleBrowserPanel,
-    openTerminalTab,
-    toggleTerminalPanel,
     openToolUiTab,
     focusToolUiTab,
     closeTab,

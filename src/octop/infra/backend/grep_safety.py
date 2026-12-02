@@ -21,8 +21,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from deepagents.backends.protocol import DEFAULT_GREP_TIMEOUT
-from deepagents.backends.utils import compile_grep_include_glob
+from octop.engine.workspace import DEFAULT_GREP_TIMEOUT
+
+try:
+    from deepagents.backends.utils import compile_grep_include_glob
+except ImportError:  # pragma: no cover - slim client runtime without deepagents
+    compile_grep_include_glob = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -281,12 +285,22 @@ def _safe_python_search(
 _safe_python_search.__octop_safe_grep__ = True  # type: ignore[attr-defined]
 
 
+def _compile_include_glob(include_glob: str | None) -> Any:
+    if compile_grep_include_glob is not None:
+        return compile_grep_include_glob(include_glob)
+    return None
+
+
 def install_safe_grep_fallback() -> None:
     """Replace ``FilesystemBackend._python_search`` once per process."""
     global _INSTALLED
     if _INSTALLED:
         return
-    from deepagents.backends.filesystem import FilesystemBackend
+    try:
+        from deepagents.backends.filesystem import FilesystemBackend
+    except ImportError:  # pragma: no cover - slim client runtime uses engine backend directly
+        _INSTALLED = True
+        return
 
     current = FilesystemBackend._python_search
     if getattr(current, "__octop_safe_grep__", False):

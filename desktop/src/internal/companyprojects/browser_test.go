@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -254,5 +255,20 @@ func TestBrowserCloseCancelsOutstandingReads(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("switching accounts did not stop the old request")
+	}
+}
+
+func TestBrowserTransportUsesEnvironmentProxy(t *testing.T) {
+	browser, err := NewBrowser("http://company.example.com", "octop-device.test", strings.Repeat("i", 43))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	tr, ok := browser.http.Transport.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		t.Fatalf("expected cloned transport with environment proxy helper, got %T", browser.http.Transport)
+	}
+	if reflect.ValueOf(tr.Proxy).Pointer() != reflect.ValueOf(http.ProxyFromEnvironment).Pointer() {
+		t.Fatal("expected Browser HTTP transport to preserve http.ProxyFromEnvironment")
 	}
 }

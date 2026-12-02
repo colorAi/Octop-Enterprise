@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import secrets
 import time
 import uuid
@@ -32,6 +31,10 @@ from octop.infra.utils.paths import PathLayout
 def require_initialized(db: Any) -> None:
     if db.dialect != "postgresql":
         raise ValueError("web/worker roles require PostgreSQL")
+    from octop.infra.db.installation import inspect_database
+
+    with db.connect() as conn:
+        inspect_database(conn, db.installation_home)
     if _current_version(db) != _max_discovered_version(db.dialect):
         raise ValueError("run octop run --role init with this build before starting web/worker")
     from octop.infra.db.services import RepoBundle
@@ -40,19 +43,22 @@ def require_initialized(db: Any) -> None:
     if (
         repos.execution_repo.mode() != "distributed-v1"
         or repos.settings_repo.get("execution.checkpoints_initialized") != "1"
-        or repos.settings_repo.get("execution.sandbox_budget_initialized") != "1"
     ):
         raise ValueError("distributed execution has not been initialized")
 
 
 def initialize(home: Path) -> None:
     paths = PathLayout(home)
-    paths.ensure_root()
-    config = load_config(paths.config)
+    config = load_config(paths.config, write_defaults=False)
     if not config.database.is_postgresql:
         raise ValueError("role initialization requires PostgreSQL")
     db = open_database(config, paths)
+    from octop.infra.db.installation import inspect_database
+
     try:
+        assert isinstance(db, PostgresPool)
+        with db.connect() as conn:
+            inspect_database(conn, paths.root)
         services = build_shared_services(db=db, paths=paths, config=config)
         if _current_version(db) >= 29 and any(
             node["role"] == "worker" and node["state"] != "stopped"
@@ -62,7 +68,6 @@ def initialize(home: Path) -> None:
                 "stop the existing worker and record its stop proof before initialization"
             )
         run_migrations(db)
-        assert isinstance(db, PostgresPool)
         initialize_checkpoints(db, config.database.postgresql_conninfo())
         # Never change an existing secret or any provider credentials.
         if services.secret_repo.get("jwt") is None:
@@ -72,7 +77,7 @@ def initialize(home: Path) -> None:
         plugins = PluginManager(plugins_dir=paths.plugins_dir, config_path=paths.config)
         plugins.seed_bundled()
         plugins.load_installed(install_deps=True)
-        from octop.infra.execution.profiles import memory_bytes, model_concurrency, profile
+        from octop.infra.execution.profiles import model_concurrency, profile
 
         limits = profile()
         from octop.infra.execution.shards import worker_topology
@@ -81,14 +86,7 @@ def initialize(home: Path) -> None:
         services.execution_repo.configure(
             running=limits.running, models=model_concurrency(), queued=limits.queued, user_queued=8
         )
-        services.execution_repo.configure_sandbox_budget(
-            total=memory_bytes(
-                os.environ.get("OCTOP_SANDBOX_TOTAL_MEMORY", str(limits.sandbox_total_memory))
-            ),
-            sandbox=memory_bytes(
-                os.environ.get("OCTOP_SANDBOX_MEMORY", str(limits.sandbox_memory))
-            ),
-        )
+        services.execution_repo.configure_sandbox_budget(total=0, sandbox=0)
         services.settings_repo.set("execution.mode", "distributed-v1")
         services.settings_repo.set("execution.checkpoints_initialized", "1")
         services.settings_repo.set("execution.sandbox_budget_initialized", "1")
@@ -103,7 +101,9 @@ class WebProcess:
 
     def __init__(self, home: Path, *, node: str, incarnation: str | None = None) -> None:
         self.paths = PathLayout(home)
-        self.config = load_config(self.paths.config)
+        self.config = load_config(self.paths.config, write_defaults=False)
+        if not self.config.database.is_postgresql:
+            raise ValueError("web/worker roles require PostgreSQL")
         self.services = build_shared_services(
             db=open_database(self.config, self.paths), paths=self.paths, config=self.config
         )

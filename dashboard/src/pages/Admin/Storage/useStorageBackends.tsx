@@ -52,24 +52,6 @@ export interface StorageFieldDef {
   type?: "text" | "password" | "number" | "textarea" | "switch";
 }
 
-/** Kinds that map to a harness backend spec. */
-export const AGENT_RESOLVABLE_STORAGE_KINDS = new Set([
-  "cos",
-  "s3",
-  "oss",
-  "obs",
-  "custom",
-  "filesystem",
-  "shell",
-  "postgres",
-  "docker",
-  "opensandbox",
-]);
-
-export function isAgentResolvableStorageKind(kind: string): boolean {
-  return AGENT_RESOLVABLE_STORAGE_KINDS.has(kind.toLowerCase());
-}
-
 /** Definition of a preset storage backend type shown in the supported-types tab. */
 export interface StorageTypeDef {
   kind: string;
@@ -244,87 +226,6 @@ export const STORAGE_TYPE_DEFS: StorageTypeDef[] = [
     ],
   },
   {
-    kind: "filesystem",
-    nameKey: "storage.kindFilesystem",
-    descKey: "storage.descFilesystem",
-    color: "#52c41a",
-    icon: storageBrandIcon("filesystem"),
-    fields: [
-      {
-        key: "bucket",
-        labelKey: "storage.rootDirLabel",
-        requiredMessageKey: "storage.pleaseEnterRootDir",
-        required: true,
-        placeholder: "/data/agent-workspace",
-      },
-    ],
-  },
-  {
-    kind: "shell",
-    nameKey: "storage.kindShell",
-    descKey: "storage.descShell",
-    color: "#722ed1",
-    icon: storageBrandIcon("shell"),
-    fields: [
-      {
-        key: "bucket",
-        labelKey: "storage.rootDirLabel",
-        requiredMessageKey: "storage.pleaseEnterRootDir",
-        required: true,
-        placeholder: "/workspace",
-      },
-      { key: "region", labelKey: "storage.timeoutLabel", placeholder: "120" },
-    ],
-  },
-  {
-    kind: "docker",
-    nameKey: "storage.kindDocker",
-    descKey: "storage.descDocker",
-    color: "#2496ed",
-    icon: storageBrandIcon("docker"),
-    fields: [
-      {
-        key: "bucket",
-        labelKey: "storage.dockerImageLabel",
-        requiredMessageKey: "storage.pleaseEnterDockerImage",
-        required: true,
-        placeholder: "python:3.12-slim",
-      },
-    ],
-  },
-  {
-    kind: "opensandbox",
-    nameKey: "storage.kindOpensandbox",
-    descKey: "storage.descOpensandbox",
-    color: "#0f766e",
-    icon: storageBrandIcon("opensandbox"),
-    fields: [
-      {
-        key: "bucket",
-        labelKey: "storage.dockerImageLabel",
-        requiredMessageKey: "storage.pleaseEnterDockerImage",
-        required: true,
-        placeholder: "python:3.12",
-      },
-      {
-        key: "endpoint",
-        labelKey: "storage.opensandboxDomainLabel",
-        placeholder: "localhost:8080",
-      },
-      {
-        key: "secret_key",
-        labelKey: "storage.opensandboxApiKeyLabel",
-        secret: true,
-        placeholder: "sk-…",
-      },
-      {
-        key: "region",
-        labelKey: "storage.opensandboxProtocolLabel",
-        placeholder: "http",
-      },
-    ],
-  },
-  {
     kind: "postgres",
     nameKey: "storage.kindPostgres",
     descKey: "storage.descPostgres",
@@ -417,19 +318,9 @@ export interface StorageTypeGroup {
 
 export const STORAGE_TYPE_GROUPS: StorageTypeGroup[] = [
   {
-    id: "local",
-    titleKey: "storage.groupLocal",
-    kinds: ["filesystem", "shell"],
-  },
-  {
     id: "object",
     titleKey: "storage.groupObject",
     kinds: ["cos", "s3", "oss", "obs", "custom"],
-  },
-  {
-    id: "sandbox",
-    titleKey: "storage.groupSandbox",
-    kinds: ["docker", "opensandbox"],
   },
   {
     id: "database",
@@ -438,7 +329,7 @@ export const STORAGE_TYPE_GROUPS: StorageTypeGroup[] = [
   },
 ];
 
-/** Group a backend kind belongs to (local / object / sandbox / database). */
+/** Group a backend kind belongs to (object storage or database). */
 export function storageKindGroup(kind: string): StorageTypeGroup | undefined {
   const normalized = kind.toLowerCase();
   return STORAGE_TYPE_GROUPS.find((g) => g.kinds.includes(normalized));

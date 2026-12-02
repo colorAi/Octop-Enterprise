@@ -18,7 +18,7 @@ func forwardTestApp(t *testing.T, handler http.HandlerFunc) *App {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return &App{companyURL: server.URL, workspaceNonce: "nonce", workspacePath: t.TempDir(), workspaceGrant: &company.Grant{}}
+	return &App{companyURL: server.URL, workspaceNonce: "nonce", workspacePath: t.TempDir(), workspaceGrant: &company.Grant{}, projectCapabilitiesKnown: true}
 }
 
 func forwardParams(t *testing.T, values map[string]string) json.RawMessage {

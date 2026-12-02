@@ -157,9 +157,17 @@ def _split_sql_statements(sql: str) -> list[str]:
 class PostgresPool:
     dialect: str = "postgresql"
 
-    def __init__(self, conninfo: str, *, min_size: int = 1, max_size: int = 8) -> None:
+    def __init__(
+        self,
+        conninfo: str,
+        *,
+        min_size: int = 1,
+        max_size: int = 8,
+        installation_home: Path | None = None,
+    ) -> None:
         from psycopg_pool import ConnectionPool
 
+        self.installation_home = installation_home
         self._conninfo = conninfo
         self._pool = ConnectionPool(
             conninfo=conninfo,

@@ -20,6 +20,16 @@ async def test_openapi_has_bearer_security_and_descriptions(tmp_octop_home: Path
         app = build_app(srv)
         with TestClient(app) as c:
             spec = c.get("/api/openapi.json").json()
+            docs = c.get("/api/docs")
+            assert docs.status_code == 200 and "/api/openapi.json" in docs.text
+        for name in ("bind", "due", "revoke", "report"):
+            timer = spec["paths"][f"/api/company-runtime/schedules/{name}"]["post"]
+            assert timer["summary"] and timer["requestBody"] and timer["responses"]["200"]
+            assert timer["security"] == [{"CompanyDevice": []}]
+        assert (
+            spec["components"]["securitySchemes"]["CompanyDevice"]["name"]
+            == "X-Octop-Device-Credential"
+        )
         assert spec["info"]["description"]
         assert "BearerAuth" in spec["components"]["securitySchemes"]
         login = spec["paths"]["/api/auth/login"]["post"]

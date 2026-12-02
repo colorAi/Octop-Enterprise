@@ -145,7 +145,7 @@ async def test_lazy_boot_does_not_preload_source_experts(tmp_path, monkeypatch):
     await registry.boot(lazy=True)
     fake_hm.acreate_agent.assert_not_called()
     assert len(registry.list_rows()) == 40
-    assert not registry._isolated_backends
+    assert not registry.runtime_last_used
 
 
 @pytest.mark.asyncio

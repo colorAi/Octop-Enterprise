@@ -5,16 +5,12 @@ import { visibleConversations } from "../pages/Messaging/communicationUi";
 import { useCommunication } from "../pages/Messaging/hooks/CommunicationContext";
 import type { TFunction } from "i18next";
 import AvatarDropdown from "../components/AvatarDropdown";
-import AppVersionBadge from "../components/AppVersionBadge";
 import EnterpriseBadge from "../components/EnterpriseBadge";
 import { ArrowRightLeft, ChevronDown, X } from "lucide-react";
 import { useTheme } from "../context/ThemeContext";
 import { useLayoutMode } from "../context/LayoutModeContext";
-import { useUserRole } from "../hooks/useUserRole";
 import { useCurrentUser, useSetCurrentUser } from "../hooks/useCurrentUser";
-import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { prefetchRoute } from "../routes/prefetch";
-import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { useChatSidebarOpen } from "../pages/Chat/hooks/useChatSidebarState";
 import { EXPAND_CHAT_RAIL_EVENT } from "../pages/Chat/components/ChatSidebarPanel";
 import {
@@ -22,6 +18,7 @@ import {
   OPEN_NAV_RECORDS_EVENT,
   isChatPath,
 } from "./chatHistoryRail";
+import { isCompanyDesktop } from "../api/desktopRuntime";
 import type { MinimalNavPane } from "./layoutModeStorage";
 import MinimalRecordsHost from "./MinimalRecordsHost";
 import SidebarCollapsedIconNav from "./SidebarCollapsedIconNav";
@@ -131,8 +128,6 @@ function NavItemButton({
   onNavigate,
   onExpandChatRail,
   showChatRailExpand,
-  role,
-  hasUpdate,
   t,
 }: {
   item: NavItem;
@@ -141,8 +136,6 @@ function NavItemButton({
   onNavigate: (path: string) => void;
   onExpandChatRail?: () => void;
   showChatRailExpand?: boolean;
-  role: string | null;
-  hasUpdate: boolean;
   t: TFunction<"translation", undefined>;
 }) {
   const showExpand = Boolean(
@@ -213,11 +206,6 @@ function NavItemButton({
           >
             {item.label ?? t(item.labelKey)}
           </span>
-          {item.key === "admin-advanced" && role === "admin" && hasUpdate ? (
-            <span className={styles.navUpdateBadge}>
-              {t("nav.newVersionBadge", "有新版本")}
-            </span>
-          ) : null}
           {!!item.unread && (
             <span
               style={{
@@ -298,8 +286,6 @@ function NavList({
   hideHeaderIds?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation();
-  const role = useUserRole();
-  const { hasUpdate } = useUpdateStatus();
   const navSections = sections.filter((section) => {
     if (sectionFilter === "primary") return !section.id;
     if (sectionFilter === "grouped") return Boolean(section.id);
@@ -347,8 +333,6 @@ function NavList({
                     onNavigate={onNavigate}
                     onExpandChatRail={onExpandChatRail}
                     showChatRailExpand={showChatRailExpand}
-                    role={role}
-                    hasUpdate={hasUpdate}
                     t={t}
                   />
                 ))}
@@ -389,8 +373,6 @@ function NavList({
                     onNavigate={onNavigate}
                     onExpandChatRail={onExpandChatRail}
                     showChatRailExpand={showChatRailExpand}
-                    role={role}
-                    hasUpdate={hasUpdate}
                     t={t}
                   />
                 ))}
@@ -414,14 +396,11 @@ export default function Sidebar({
   const location = useLocation();
   const { t } = useTranslation();
   const { isDark } = useTheme();
-  const role = useUserRole();
   const user = useCurrentUser();
   const setUser = useSetCurrentUser();
-  const { hasUpdate } = useUpdateStatus();
-  const { mobileEnabled } = useServerCapabilities();
   const { available: desktopAvailable } = useDesktopWorkspace();
   const { layoutMode, minimalPane, setMinimalPane } = useLayoutMode();
-  const isMinimal = layoutMode === "minimal";
+  const isMinimal = layoutMode === "minimal" && isCompanyDesktop();
   const onChatPath = isChatPath(location.pathname);
   const { state: communication } = useCommunication();
   const unread = visibleConversations(communication).reduce(
@@ -431,18 +410,11 @@ export default function Sidebar({
   const catalog = useMemo(
     () =>
       buildNavSections(user, {
-        mobileEnabled,
         unread,
         companyName: communication.directoryName,
-        desktopAvailable,
+        desktopAvailable: desktopAvailable || isCompanyDesktop(),
       }),
-    [
-      user,
-      mobileEnabled,
-      unread,
-      communication.directoryName,
-      desktopAvailable,
-    ],
+    [user, unread, communication.directoryName, desktopAvailable],
   );
   const [savedLayout, setSavedLayout] = useState<SidebarNavLayout | null>(null);
   const [customizerOpen, setCustomizerOpen] = useState(false);
@@ -471,7 +443,8 @@ export default function Sidebar({
     };
   }, [user]);
   const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
-  const showChatRailExpand = !isMinimal && !chatSidebarOpen;
+  const showChatRailExpand =
+    isCompanyDesktop() && !isMinimal && !chatSidebarOpen;
 
   const isRailCollapsed = collapsed && !isMobile;
   const wordmarkSrc = isDark
@@ -544,12 +517,7 @@ export default function Sidebar({
           borderRadius: isRailCollapsed ? 8 : undefined,
         }}
       />
-      {!isRailCollapsed && !isMobile && (
-        <>
-          <EnterpriseBadge isMobile={isMobile} />
-          <AppVersionBadge isMobile={isMobile} />
-        </>
-      )}
+      {!isRailCollapsed && !isMobile && <EnterpriseBadge isMobile={isMobile} />}
     </>
   );
 
@@ -618,8 +586,6 @@ export default function Sidebar({
         })}
         selectedKey={selectedKey}
         onNavigate={handleNavigate}
-        role={role}
-        hasUpdate={hasUpdate}
         t={t}
       />
     </div>
@@ -644,8 +610,6 @@ export default function Sidebar({
             items={primaryItems}
             selectedKey={selectedKey}
             onNavigate={handleNavigate}
-            role={role}
-            hasUpdate={hasUpdate}
             t={t}
           />
           {paneToggle}
@@ -654,8 +618,6 @@ export default function Sidebar({
               items={groupedItems}
               selectedKey={selectedKey}
               onNavigate={handleNavigate}
-              role={role}
-              hasUpdate={hasUpdate}
               t={t}
             />
           ) : null}

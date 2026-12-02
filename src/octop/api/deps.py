@@ -73,6 +73,14 @@ def get_server(request: Request) -> OctopServer:
     return server
 
 
+def require_legacy_workspace(server: OctopServer = Depends(get_server)) -> None:
+    """Check the current backend if setup rebinds a running test app."""
+    from octop.infra.backend.isolation import isolation_enabled
+
+    if isolation_enabled(server.config):
+        raise OctopError.localized(ErrorCode.NOT_FOUND)
+
+
 def require_database(server: OctopServer) -> None:
     """Raise when the control-plane DB has not been bound yet (deferred setup)."""
     if not server.database_bound:

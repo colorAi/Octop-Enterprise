@@ -109,44 +109,6 @@ async def test_ask_control_rechecks_thread_before_resuming(
         assert resumed == []
 
 
-async def test_sandbox_preflight_denial_has_failed_receipt_and_releases_thread(setup):
-    from octop.infra.db.repos.execution import ExecutionConflict
-    from octop.infra.db.repos.users import UserRepo
-    from tests.unit.db.test_execution import submit
-
-    pool, repo, user = setup
-    registry = SimpleNamespace(
-        start=AsyncMock(side_effect=ExecutionConflict("sandbox_memory_exhausted")),
-        cancel_stream=Mock(),
-        _octop_harness_or_none=lambda _: None,
-        call=AsyncMock(),
-    )
-    server = SimpleNamespace(
-        services=SimpleNamespace(user_repo=UserRepo(pool)),
-        employee_resources=SimpleNamespace(authorize=AsyncMock()),
-        app_runtime=SimpleNamespace(
-            agent_registry=registry, gateway=SimpleNamespace(processor=SimpleNamespace())
-        ),
-    )
-    service = ExecutionService(repo, node="worker", incarnation="boot1", role="worker")
-    GatewayExecution(server, service)
-    run = submit(repo, user)
-    await service.start()
-    try:
-        events = [event async for event in service.replay(run["run_id"], user=user)]
-        assert repo.get(run["run_id"])["state"] == "failed"
-        assert repo.active("one") is None
-        frames = [frame for event in events for frame in event["payload"].get("frames", [])]
-        assert frames[0]["code"] == "SANDBOX_MEMORY_EXHAUSTED"
-        assert frames[0]["retry_after"] == 5
-        from octop_gateway.models import MessageEvent
-
-        assert MessageEvent.model_validate(frames[0]).error == frames[0]["message"]
-        registry.call.assert_not_called()
-    finally:
-        await service.close()
-
-
 def test_steer_continuation_gets_a_new_execution_key():
     from octop_gateway.models import InboundMessage, TextContent
 
@@ -309,11 +271,9 @@ async def test_durable_call_preserves_tool_messages_and_deduplicates(setup):
         await service.close()
 
 
-async def test_claimed_turn_waits_for_idle_sandbox_reclamation_before_any_model(setup):
-    from octop.infra.db.repos.execution import ExecutionConflict
-
+async def test_claimed_turn_completes_without_sandbox_capacity_or_reclamation(setup):
     pool, repo, _ = setup
-    start = AsyncMock(side_effect=[ExecutionConflict("sandbox_memory_exhausted"), None])
+    start = AsyncMock()
     call = AsyncMock(return_value={"ok": True})
     reap = AsyncMock(return_value=["old-idle-expert"])
     registry = SimpleNamespace(
@@ -342,7 +302,8 @@ async def test_claimed_turn_waits_for_idle_sandbox_reclamation_before_any_model(
             )
         ]
         assert frames == [{"type": "execution.result", "result": {"ok": True}}]
-        assert start.await_count == 2 and reap.await_count == 1
+        start.assert_awaited_once_with("expert")
+        reap.assert_not_called()
         assert call.await_count == 1
         assert repo.active("one") is None
     finally:

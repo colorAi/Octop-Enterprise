@@ -23,10 +23,11 @@ const ProtocolVersion = 2
 var errProtocol = errors.New("incompatible device protocol")
 
 type Status struct {
-	State       string `json:"state"`
-	DeviceID    string `json:"device_id"`
-	OwnerUserID int64  `json:"owner_user_id"`
-	ExpiresAt   int64  `json:"expires_at"`
+	State          string `json:"state"`
+	DeviceID       string `json:"device_id"`
+	OwnerUserID    int64  `json:"owner_user_id"`
+	ExpiresAt      int64  `json:"expires_at"`
+	InstallationID string `json:"installation_id"`
 }
 
 type Client struct {
@@ -67,13 +68,14 @@ func (c *Client) Status() Status {
 }
 
 type hello struct {
-	Type            string   `json:"type"`
-	Credential      string   `json:"credential"`
-	ProtocolVersion int      `json:"protocol_version"`
-	Name            string   `json:"name"`
-	Platform        string   `json:"platform"`
-	Capabilities    []string `json:"capabilities"`
-	Grants          []Grant  `json:"grants,omitempty"`
+	Type               string   `json:"type"`
+	Credential         string   `json:"credential"`
+	ProtocolVersion    int      `json:"protocol_version"`
+	Name               string   `json:"name"`
+	Platform           string   `json:"platform"`
+	Capabilities       []string `json:"capabilities"`
+	Grants             []Grant  `json:"grants,omitempty"`
+	InstallationScoped bool     `json:"installation_scoped"`
 }
 
 type ready struct {
@@ -84,6 +86,7 @@ type ready struct {
 	HeartbeatSeconds int    `json:"heartbeat_seconds"`
 	ExpiresAt        int64  `json:"expires_at"`
 	Credential       string `json:"credential"`
+	InstallationID   string `json:"installation_id"`
 }
 
 func (c *Client) connect(ctx context.Context, base string, h hello) (*websocket.Conn, ready, error) {
@@ -95,6 +98,7 @@ func (c *Client) connect(ctx context.Context, base string, h hello) (*websocket.
 		return nil, ready{}, err
 	}
 	conn.SetReadLimit(1024 * 1024)
+	h.InstallationScoped = true
 	if err := wsjson.Write(ctx, conn, h); err != nil {
 		conn.CloseNow()
 		return nil, ready{}, err
@@ -104,7 +108,7 @@ func (c *Client) connect(ctx context.Context, base string, h hello) (*websocket.
 		conn.CloseNow()
 		return nil, ready{}, err
 	}
-	if r.Type != "ready" || r.ProtocolVersion != ProtocolVersion || r.DeviceID == "" ||
+	if r.Type != "ready" || r.ProtocolVersion != ProtocolVersion || r.DeviceID == "" || r.InstallationID == "" ||
 		r.OwnerUserID <= 0 || r.ExpiresAt <= time.Now().Unix() || r.HeartbeatSeconds != 15 ||
 		(h.Type == "pair" && !strings.HasPrefix(r.Credential, "octop-device.")) {
 		conn.CloseNow()
@@ -158,7 +162,7 @@ func (c *Client) Pair(ctx context.Context, rawURL, code, name, platform string) 
 		return errors.New("配对已取消")
 	}
 	c.conn = conn
-	c.status = Status{"online", r.DeviceID, r.OwnerUserID, r.ExpiresAt}
+	c.status = Status{"online", r.DeviceID, r.OwnerUserID, r.ExpiresAt, r.InstallationID}
 	c.credential = r.Credential
 	c.mu.Unlock()
 	h.Type, h.Credential = "hello", r.Credential
@@ -209,7 +213,7 @@ func (c *Client) run(ctx context.Context, base string, h hello, conn *websocket.
 			next, r, connectErr := c.connect(attempt, base, h)
 			cancel()
 			if connectErr == nil {
-				if r.DeviceID != identity.DeviceID || r.OwnerUserID != identity.OwnerUserID || r.ExpiresAt != identity.ExpiresAt {
+				if r.InstallationID != identity.InstallationID || r.DeviceID != identity.DeviceID || r.OwnerUserID != identity.OwnerUserID || r.ExpiresAt != identity.ExpiresAt {
 					next.CloseNow()
 					return
 				}

@@ -17,8 +17,6 @@ func (a *App) GetCompanyMode() string {
 	return a.companyURL
 }
 
-func (a *App) SupportsLocalMode() bool { return !companyOnly }
-
 // ConfigureCompany is only callable from the bundled server/device panel.
 // Passwords and account tokens never participate in this connection check.
 func (a *App) ConfigureCompany(ctx context.Context, raw string) (string, error) {
@@ -70,46 +68,6 @@ func (a *App) rememberCompany(base string, client *company.Client, newSession bo
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.bootID++
-	stopOctop(a.cmd)
-	a.cmd = nil
-	return nil
-}
-
-func (a *App) UseLocalMode(ctx context.Context) error {
-	if err := a.requireCompanyPanel(ctx); err != nil {
-		return err
-	}
-	if companyOnly {
-		return errors.New("企业客户端请连接公司服务器 / Connect this company client to your server")
-	}
-	a.companyMu.Lock()
-	if err := a.store.saveConnection("local", ""); err != nil {
-		a.companyMu.Unlock()
-		return err
-	}
-	if a.company != nil {
-		a.company.Close(true)
-	}
-	a.stopCompanyRuntimeLocked()
-	if a.companyUI != nil {
-		a.companyUI.Close()
-		a.companyUI = nil
-	}
-	a.workspaceNonce = ""
-	a.workspacePath, a.workspaceError, a.workspaceGrant = "", "", nil
-	a.company, a.companyURL = company.NewClient(), ""
-	a.mu.Lock()
-	a.bootID++
-	if a.window != nil {
-		a.window.SetURL("/")
-	}
-	a.mu.Unlock()
-	a.companyMu.Unlock()
-	a.showWindow()
-	if a.companyWindow != nil {
-		a.companyWindow.Hide()
-	}
-	go a.boot()
 	return nil
 }
 

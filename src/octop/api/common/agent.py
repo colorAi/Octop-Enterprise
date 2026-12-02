@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from octop.config import OctopConfig
 from octop.infra.errors import ErrorCode, OctopError
 
 
@@ -23,18 +24,18 @@ def assert_agent_owner(row: Any, user: Any) -> None:
         raise OctopError(ErrorCode.FORBIDDEN, "agent not owned by user")
 
 
-def _user_may_access(row: Any, user: Any) -> bool:
+def _user_may_access(row: Any, user: Any, config: OctopConfig | None = None) -> bool:
     if user.is_admin:
         return True
     if row.user_id is not None and row.user_id == user.id:
         return True
     from octop.infra.backend.isolation import isolation_enabled
 
-    return not isolation_enabled() and bool(agent_is_shared(row))
+    return not isolation_enabled(config) and bool(agent_is_shared(row))
 
 
-def assert_agent_access_row(row: Any, user: Any) -> None:
-    if not _user_may_access(row, user):
+def assert_agent_access_row(row: Any, user: Any, config: OctopConfig | None = None) -> None:
+    if not _user_may_access(row, user, config):
         raise OctopError(ErrorCode.FORBIDDEN, "agent not accessible to user")
 
 
@@ -59,7 +60,7 @@ def require_agent_row(
         if row.user_id is not None and row.user_id != as_user:
             raise OctopError(ErrorCode.FORBIDDEN, "agent not owned by as_user")
     else:
-        assert_agent_access_row(row, user)
+        assert_agent_access_row(row, user, getattr(server, "config", None))
     return row
 
 

@@ -24,7 +24,6 @@ const NAV_PERMISSION_CHIPS: readonly {
     labelKey: "nav.tokenUsage",
     permissions: ["token_usage"],
   },
-  { key: "channels", labelKey: "nav.channels", permissions: ["channels"] },
   {
     key: "connectors",
     labelKey: "nav.connectors",
@@ -43,12 +42,7 @@ const NAV_PERMISSION_CHIPS: readonly {
   {
     key: "workbench",
     labelKey: "nav.workbench",
-    permissions: ["terminal", "browser"],
-  },
-  {
-    key: "remote-desktop",
-    labelKey: "nav.remoteDesktop",
-    permissions: ["desktop", "mobile"],
+    permissions: ["browser"],
   },
   {
     key: "admin-users",
@@ -84,14 +78,7 @@ const NAV_PERMISSION_CHIPS: readonly {
   {
     key: "admin-advanced",
     labelKey: "nav.adminAdvanced",
-    permissions: [
-      "envs",
-      "observability",
-      "backup",
-      "tls",
-      "captcha",
-      "update",
-    ],
+    permissions: ["envs", "observability", "backup", "captcha"],
   },
 ];
 
@@ -100,9 +87,9 @@ const DEFAULT_UNGROUPED = ["chat", "experts", "tasks", "token-usage"] as const;
 const DEFAULT_GROUPS: readonly { id: string; items: readonly string[] }[] = [
   {
     id: "settings",
-    items: ["channels", "connectors", "skill-packages", "knowledge-bases"],
+    items: ["connectors", "skill-packages", "knowledge-bases"],
   },
-  { id: "control", items: ["workbench", "remote-desktop"] },
+  { id: "control", items: ["workbench"] },
   {
     id: "admin",
     items: [

@@ -289,11 +289,6 @@ const FILE_META_MAP: Record<
     color: "#0891b2",
     labelKey: "experts.fileLabel.memory",
   },
-  "PROACTIVE.md": {
-    icon: <Bell size={20} />,
-    color: "#f97316",
-    labelKey: "experts.fileLabel.proactive",
-  },
 };
 
 export function metaForFile(

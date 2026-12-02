@@ -662,7 +662,7 @@ async def test_company_backup_cache_and_preserved_tasks(company, tmp_path, monke
         restore_config=False,
     )
     assert result["company_skill_files"] == 1
-    assert "sandbox_volumes" in result["external_components"]
+    assert "sandbox_volumes" not in result["external_components"]
     assert "communication_database" in result["external_components"]
     assert (cache / digest).read_bytes() == b"pinned skill"
     with server.services.db.connect() as conn:

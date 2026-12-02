@@ -13,8 +13,8 @@ const baseProps = {
   panelSizes: { rightWidth: 560, bottomHeight: 380 },
   agentId: "agent-a",
   filePaths: [] as string[],
-  openTabs: [{ id: "terminal" as const, kind: "terminal" as const }],
-  activeTabId: "terminal" as const,
+  openTabs: [{ id: "browser" as const, kind: "browser" as const }],
+  activeTabId: "browser" as const,
   onSelectTab: vi.fn(),
   onCloseTab: vi.fn(),
   onOpenFile: vi.fn(),
@@ -25,7 +25,7 @@ const baseProps = {
 };
 
 describe("ChatDockPanels keep-alive", () => {
-  it("keeps the dock panel mounted when closed so terminal state survives", () => {
+  it("keeps the dock panel mounted when closed so browser state survives", () => {
     const { rerender } = render(
       <ChatDockPanels {...baseProps} dockOpen={true} />,
     );

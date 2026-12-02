@@ -55,6 +55,7 @@ const source = {
 };
 
 beforeEach(() => {
+  vi.stubEnv("VITE_DESKTOP_BUNDLE", "1");
   vi.clearAllMocks();
   mock.identity = "session";
   mock.agents = [
@@ -108,6 +109,7 @@ beforeEach(() => {
   mock.synchronize.mockResolvedValue(undefined);
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   delete window.__octopRuntime;
 });
 
@@ -119,6 +121,15 @@ async function choose(label: string) {
     }),
   );
 }
+
+it("offers colleagues and groups as web forwarding targets", async () => {
+  vi.stubEnv("VITE_DESKTOP_BUNDLE", "0");
+  render(<ForwardDialog source={source} onClose={vi.fn()} />);
+  fireEvent.mouseDown(screen.getByRole("combobox"));
+  expect(await screen.findByText("Alice")).toBeInTheDocument();
+  expect(screen.getByText("Hidden group")).toBeInTheDocument();
+  expect(screen.queryByText("Analyst")).not.toBeInTheDocument();
+});
 
 it("offers colleagues without existing chats, hidden joined groups and enabled agents", async () => {
   render(<ForwardDialog source={source} onClose={vi.fn()} />);

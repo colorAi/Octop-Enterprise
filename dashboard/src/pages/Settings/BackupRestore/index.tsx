@@ -37,7 +37,6 @@ import {
   type BackupFileItem,
 } from "../../../api/modules/backup";
 import { useBackupOperation } from "../../../context/BackupOperationContext";
-import { useServiceRestartContext } from "../../../context/ServiceRestartContext";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { apiErrorMessage } from "../../../utils/apiError";
@@ -169,7 +168,7 @@ export default function BackupRestorePanel() {
   const { modal, message } = App.useApp();
   const isMobile = useIsMobile();
   const serverTimezone = useServerTimezone();
-  const { isRestarting } = useServiceRestartContext();
+  const isRestarting = false;
   const {
     kind,
     restoreTarget,

@@ -6,10 +6,10 @@ import asyncio
 import secrets
 from typing import Any
 
-from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
-from octop_harness.security.tool_guard.engine import ToolGuardEngine, build_tool_guard_hitl_request
 
+from octop.engine import EngineMiddleware
+from octop.engine.guard import ToolGuardEngine, build_tool_guard_hitl_request
 from octop.infra.agents.security.hitl_session import parse_hitl_session_policy
 
 
@@ -21,6 +21,13 @@ class CompanyApprovals:
 
     def begin(self, thread: str, policy: Any) -> None:
         self.policies[thread] = parse_hitl_session_policy(policy)
+
+    def update(self, params: dict[str, Any]) -> dict[str, str]:
+        thread = str(params.get("thread_id") or "")
+        if thread not in self.policies:
+            return {"status": "idle"}
+        self.begin(thread, params.get("hitl_policy"))
+        return {"status": "updated"}
 
     def prepare(
         self, thread: str, request: dict[str, Any]
@@ -86,20 +93,35 @@ class CompanyApprovals:
             return await future
 
 
-class CompanyToolGuard(AgentMiddleware):
+class CompanyToolGuard(EngineMiddleware):
     """Use the harness rules with an async native approval for each tool call."""
 
-    def __init__(self, approvals: CompanyApprovals, thread: str, emit: Any) -> None:
+    def __init__(
+        self,
+        approvals: CompanyApprovals,
+        thread: str,
+        emit: Any,
+        mcp_tools: frozenset[str] = frozenset(),
+    ) -> None:
+        self.mcp_tools = mcp_tools
         self.approvals, self.thread, self.emit = approvals, thread, emit
         self.engine = ToolGuardEngine(enabled=True, mode="require_approval")
 
     async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
         call = request.tool_call
         result = self.engine.guard(call["name"], call.get("args") or {})
-        if result is not None and self.engine.should_block(result):
-            decisions = await self.approvals.decide(
-                self.thread, build_tool_guard_hitl_request(result), self.emit
-            )
+        approval = None
+        if call["name"] in self.mcp_tools:
+            approval = {
+                "action_requests": [{"name": call["name"], "args": call.get("args") or {}}],
+                "review_configs": [
+                    {"action_name": call["name"], "allowed_decisions": ["approve", "reject"]}
+                ],
+            }
+        elif result is not None and self.engine.should_block(result):
+            approval = build_tool_guard_hitl_request(result)
+        if approval:
+            decisions = await self.approvals.decide(self.thread, approval, self.emit)
             if decisions[0]["type"] != "approve":
                 return ToolMessage(
                     content=decisions[0].get("message") or "The user declined this tool operation.",

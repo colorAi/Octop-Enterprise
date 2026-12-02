@@ -108,7 +108,7 @@ func TestRuntimePreviewRejectsActiveAndOversizeContent(t *testing.T) {
 	}
 }
 func TestRuntimePreviewAccountAndDirectoryEpoch(t *testing.T) {
-	a := &App{workspaceNonce: "nonce", companyURL: "https://one", workspacePath: "/project", runtimeEpoch: 3, workspaceGrant: &company.Grant{}}
+	a := &App{workspaceNonce: "nonce", companyURL: "https://one", workspacePath: "/project", runtimeEpoch: 3, workspaceGrant: &company.Grant{}, projectCapabilitiesKnown: true}
 	if !a.runtimePreviewScopeCurrent("nonce", "https://one", "/project", 3) {
 		t.Fatal("current scope rejected")
 	}

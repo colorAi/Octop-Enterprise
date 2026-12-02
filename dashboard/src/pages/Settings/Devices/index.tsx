@@ -1,30 +1,15 @@
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Button,
-  Card,
-  Empty,
-  Input,
-  Space,
-  Spin,
-  Tag,
-  Typography,
-} from "antd";
+import { Alert, Button, Card, Empty, Space, Spin, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import PageShell from "../../../layouts/PageShell";
 import { useDesktopWorkspace } from "../../../context/DesktopWorkspaceContext";
 import LocalWorkspaceSettings from "../../../components/LocalWorkspaceSettings";
-import {
-  devicesApi,
-  type DeviceList,
-  type PairingCode,
-} from "../../../api/modules/devices";
+import { devicesApi, type DeviceList } from "../../../api/modules/devices";
 
 export default function DevicesPage() {
   const { t } = useTranslation();
   const desktop = useDesktopWorkspace();
   const [data, setData] = useState<DeviceList | null>(null);
-  const [pairing, setPairing] = useState<PairingCode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
@@ -60,10 +45,6 @@ export default function DevicesPage() {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(tick);
   }, []);
-  useEffect(() => {
-    if (pairing && pairing.expires_at * 1000 <= now) setPairing(null);
-  }, [now, pairing]);
-
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -106,50 +87,11 @@ export default function DevicesPage() {
                 <LocalWorkspaceSettings />
               </Card>
             ) : (
-              <>
-                <Alert
-                  type="info"
-                  message={t("devices.filePreview")}
-                  description={t("devices.sessionHint")}
-                />
-                <Card title={t("devices.pairTitle")}>
-                  <Typography.Paragraph>
-                    {t("devices.pairHint")}
-                  </Typography.Paragraph>
-                  <Button
-                    type="primary"
-                    loading={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        setPairing(await devicesApi.pair());
-                      })
-                    }
-                  >
-                    {t("devices.createCode")}
-                  </Button>
-                  {pairing && (
-                    <div style={{ marginTop: 16 }}>
-                      <Input.Password
-                        aria-label={t("devices.code")}
-                        readOnly
-                        value={pairing.code}
-                        autoComplete="off"
-                      />
-                      <Typography.Paragraph copyable={{ text: pairing.code }}>
-                        {t("devices.copyCode")}
-                      </Typography.Paragraph>
-                      <Typography.Text type="secondary">
-                        {t("devices.expires", {
-                          seconds: Math.max(
-                            0,
-                            Math.ceil((pairing.expires_at * 1000 - now) / 1000),
-                          ),
-                        })}
-                      </Typography.Text>
-                    </div>
-                  )}
-                </Card>
-              </>
+              <Alert
+                type="info"
+                message={t("devices.filePreview")}
+                description={t("devices.sessionHint")}
+              />
             )}
             {!data.devices.length && <Empty description={t("devices.empty")} />}
             {data.devices.map((device) => {

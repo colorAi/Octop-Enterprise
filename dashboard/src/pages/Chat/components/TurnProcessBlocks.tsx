@@ -9,7 +9,6 @@ import { ToolDetailsInline } from "./MessageBubble";
 import { ExpertMessageAvatar } from "./MessageSender";
 import { useAgent } from "../../../context/AgentContext";
 import { isTeamAgent, isTeamHostSpeaker } from "../../../utils/teamAgent";
-import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
 import { useTranslation } from "react-i18next";
 import styles from "../index.module.less";
 
@@ -40,8 +39,7 @@ export function TurnProcessBlocks({
   const { t } = useTranslation();
   const { agents, activeAgent } = useAgent();
   const isTeamRoom = isTeamAgent(activeAgent);
-  const speakerId =
-    rewritePeerSpeakerId(activeAgent?.agent_id, agentId) || agentId;
+  const speakerId = agentId;
   const hostSpeaker = isTeamHostSpeaker(
     isTeamRoom,
     speakerId,

@@ -8,7 +8,6 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, map_rows, now_ts
 
 ACTOR_SYSTEM = "_system"
-ACTOR_ADMIN = "_admin"
 
 
 @dataclass(frozen=True)
@@ -58,15 +57,6 @@ class AuditRepo:
     ) -> None:
         """Write an audit event with actor = ``_system``."""
         self.write(actor=ACTOR_SYSTEM, action=action, target=target, payload=payload)
-
-    def admin_event(
-        self,
-        action: str,
-        target: str | None = None,
-        payload: str | None = None,
-    ) -> None:
-        """Write an audit event with actor = ``_admin``."""
-        self.write(actor=ACTOR_ADMIN, action=action, target=target, payload=payload)
 
     def user_event(
         self,

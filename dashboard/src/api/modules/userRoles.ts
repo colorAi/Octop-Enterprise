@@ -150,9 +150,6 @@ export function userRoleDrift(
   const left = [...(row.permissions ?? [])].sort().join("\0");
   const right = [...role.permissions].sort().join("\0");
   if (left !== right) return "changed";
-  const root = row.workspace_root_dir?.trim() || null;
-  const roleRoot = role.workspace_root_dir?.trim() || null;
-  if (root !== roleRoot) return "changed";
   if ((row.token_quota ?? null) !== (role.token_quota ?? null))
     return "changed";
   if ((row.max_agents ?? null) !== (role.max_agents ?? null)) return "changed";

@@ -229,25 +229,13 @@ it("uses the server forward operation for employee/group messages with stable re
   expect(mock.api.send).not.toHaveBeenCalled();
 });
 
-it("copies company files into the chosen server agent workspace and starts a new conversation", async () => {
-  const result = await delivery(company).send(agent);
-  expect(mock.api.message).toHaveBeenCalledWith(
-    "origin",
-    "message",
-    expect.any(AbortSignal),
-  );
-  expect(mock.upload).toHaveBeenCalledWith(
-    "agent",
-    expect.objectContaining({ name: "report.pdf", type: "application/pdf" }),
-  );
-  expect(mock.turn.mock.calls[0].slice(0, 5)).toEqual([
-    "thread",
-    "Please review",
-    "agent",
-    "",
-    [expect.objectContaining({ workspacePath: "inbound/report.pdf" })],
-  ]);
-  expect(result.path).toBe("/chat/agent/thread");
+it("rejects forwarding to a personal expert on the web before creating a thread or copying files", async () => {
+  await expect(delivery(company).send(agent)).rejects.toMatchObject({
+    code: "personal_expert_desktop_only",
+  });
+  expect(mock.create).not.toHaveBeenCalled();
+  expect(mock.upload).not.toHaveBeenCalled();
+  expect(mock.turn).not.toHaveBeenCalled();
 });
 
 it("imports company files into the local workspace before starting a native agent turn", async () => {
@@ -288,6 +276,7 @@ it("imports company files into the local workspace before starting a native agen
 });
 
 it("refuses recalled originals before copying files or creating agent threads", async () => {
+  window.__octopRuntime = {} as DesktopRuntimeBridge;
   mock.api.message.mockResolvedValue({ ...company.message, recalled: true });
   await expect(delivery(company).send(agent)).rejects.toMatchObject({
     code: "message_not_found",
@@ -443,25 +432,6 @@ it("imports only a selected company file and includes instructions in the same n
   expect(mock.create).toHaveBeenCalledTimes(1);
 });
 
-it("sends the company file and appended instructions in one server agent request", async () => {
-  const value: ForwardSource = {
-    ...company,
-    message: await mock.api.message(),
-  };
-  await delivery(value, {
-    selection: allForwardSelection(forwardSourceContent(value)),
-    note: "Summarize the report",
-  }).send(agent);
-  expect(mock.turn).toHaveBeenCalledTimes(1);
-  expect(mock.turn.mock.calls[0].slice(0, 5)).toEqual([
-    "thread",
-    "Please review\n\nSummarize the report",
-    "agent",
-    "",
-    [expect.objectContaining({ filename: "report.pdf" })],
-  ]);
-});
-
 it("forwards a company subset with a note as one new message and reuses the copy on retry", async () => {
   const value: ForwardSource = {
     ...company,
@@ -501,6 +471,7 @@ it("preserves server forwarding for the complete company message without a note"
 });
 
 it("does not silently replace a selected file when the original attachments change", async () => {
+  window.__octopRuntime = {} as DesktopRuntimeBridge;
   await expect(
     delivery(company, {
       selection: {
@@ -516,6 +487,7 @@ it("does not silently replace a selected file when the original attachments chan
 });
 
 it("rejects a note without selected original content before creating a conversation", async () => {
+  window.__octopRuntime = {} as DesktopRuntimeBridge;
   await expect(
     delivery(source(), {
       selection: { text: false, attachmentUrls: [], localArtifactPaths: [] },

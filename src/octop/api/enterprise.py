@@ -19,6 +19,7 @@ import httpx
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.requests import HTTPConnection
 
 from octop.api.common.execution import execution_error_response
 from octop.api.common.reads import management_read
@@ -128,7 +129,7 @@ def build_web_app(
         )
         if local:
             return await call_next(request)
-        headers = _headers(request.headers.raw)
+        headers = _request_headers(request)
         length = request.headers.get("content-length")
         maximum = server.config.max_upload_bytes
         if length is not None and (not length.isdigit() or int(length) > maximum):
@@ -259,7 +260,7 @@ def build_web_app(
             target += "?" + websocket.url.query
         headers = [
             (key.decode("latin1"), value.decode("latin1"))
-            for key, value in _headers(websocket.headers.raw)
+            for key, value in _request_headers(websocket)
             if key.lower()
             not in {
                 b"host",
@@ -337,3 +338,20 @@ def _headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
     return [
         (name, value) for name, value in headers if name.decode("latin1").lower() not in excluded
     ]
+
+
+def _request_headers(connection: HTTPConnection) -> list[tuple[bytes, bytes]]:
+    """Start a new forwarding hop from the peer and scheme accepted by this web node."""
+    headers = [
+        (name, value)
+        for name, value in _headers(connection.headers.raw)
+        if name.lower()
+        not in {b"forwarded", b"x-forwarded-for", b"x-forwarded-proto", b"x-forwarded-host"}
+    ]
+    if connection.client is not None:
+        headers.append((b"x-forwarded-for", connection.client.host.encode("ascii")))
+    scheme = b"https" if connection.scope["scheme"] in {"https", "wss"} else b"http"
+    headers.append((b"x-forwarded-proto", scheme))
+    if host := connection.headers.get("host"):
+        headers.append((b"x-forwarded-host", host.encode("latin1")))
+    return headers

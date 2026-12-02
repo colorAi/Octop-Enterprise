@@ -1,3 +1,4 @@
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
 // dashboard/src/pages/Experts/components/AgentExpertsTable.tsx
 import {
   useCallback,
@@ -27,7 +28,6 @@ import {
 import WorkspaceDrawer from "../../Agent/Workspace/components/WorkspaceDrawer";
 import SubagentCatalogDrawer from "./SubagentCatalogDrawer";
 import SkillCatalogDrawer from "./SkillCatalogDrawer";
-import ChannelCatalogDrawer from "./ChannelCatalogDrawer";
 import MemoryCatalogDrawer from "./MemoryCatalogDrawer";
 import ToolCatalogDrawer from "./ToolCatalogDrawer";
 import PluginCatalogDrawer from "./PluginCatalogDrawer";
@@ -35,8 +35,6 @@ import { request } from "../../../api/request";
 import type { OctopAgent } from "../../../context/AgentContext";
 import { useAgent } from "../../../context/AgentContext";
 import { useIsMobile } from "../../../hooks/useIsMobile";
-import MbtiPersonaTag from "../../../components/MbtiPersonaTag";
-import MbtiCatalogDrawer from "./MbtiCatalogDrawer";
 import { ExpertIcon } from "./iconForName";
 import {
   isAgentChatReady,
@@ -45,7 +43,6 @@ import {
   isAgentModelConfigError,
 } from "../../../utils/agentError";
 import styles from "../index.module.less";
-import RemoteExpertHint from "../../Chat/components/RemoteExpertHint";
 import { isSharedExpertViewer } from "../../../utils/sharedExpert";
 import type { PublishedExpert } from "../../../api/modules/publishedExperts";
 import PublishTemplateButton from "./PublishTemplateButton";
@@ -95,9 +92,6 @@ export default function AgentExpertsTable({
   const [pluginCatalogAgentId, setPluginCatalogAgentId] = useState<
     string | null
   >(null);
-  const [channelCatalogAgentId, setChannelCatalogAgentId] = useState<
-    string | null
-  >(null);
   const [memoryCatalogAgentId, setMemoryCatalogAgentId] = useState<
     string | null
   >(null);
@@ -107,8 +101,6 @@ export default function AgentExpertsTable({
   const [installedSubagentSlugs, setInstalledSubagentSlugs] = useState<
     Set<string>
   >(() => new Set());
-  const [mbtiCatalogOpen, setMbtiCatalogOpen] = useState(false);
-  const [mbtiAgentId, setMbtiAgentId] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const tableWrapRef = useRef<HTMLDivElement>(null);
   /** Keep pagination in view: body scrolls inside remaining viewport height. */
@@ -157,11 +149,6 @@ export default function AgentExpertsTable({
     };
   }, [agents.length, isMobile]);
 
-  const openMbtiCatalog = useCallback((agentId: string) => {
-    setMbtiAgentId(agentId);
-    setMbtiCatalogOpen(true);
-  }, []);
-
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const a of agents) next[a.agent_id] = a.state;
@@ -170,7 +157,6 @@ export default function AgentExpertsTable({
 
   useEffect(() => {
     const transientIds = agents
-      .filter((a) => !a.bridge)
       .map((a) => a.agent_id)
       .filter((id) => TRANSIENT.has(localStates[id] ?? ""));
     if (transientIds.length === 0) {
@@ -319,7 +305,6 @@ export default function AgentExpertsTable({
                 : t("experts.share.badge")}
             </Tag>
           )}
-          <RemoteExpertHint agent={row} />
         </div>
       ),
     },
@@ -364,7 +349,7 @@ export default function AgentExpertsTable({
               >
                 {formatAgentState(state, t)}
               </Tag>
-              {isOwner && (
+              {isOwner && !row.isolated && (
                 <Switch
                   size="small"
                   checked={switchChecked}
@@ -410,21 +395,6 @@ export default function AgentExpertsTable({
       render: (model: string | null | undefined) => model || "—",
     },
     {
-      title: t("experts.table.persona", "人格"),
-      dataIndex: "persona_mbti",
-      width: 120,
-      render: (value: string | null, row) => (
-        <MbtiPersonaTag
-          value={value}
-          onClick={
-            row.is_owner !== false
-              ? () => openMbtiCatalog(row.agent_id)
-              : undefined
-          }
-        />
-      ),
-    },
-    {
       title: t("experts.table.actions", "操作"),
       key: "actions",
       width: 280,
@@ -456,17 +426,19 @@ export default function AgentExpertsTable({
                     <FolderOpen size={13} />
                   </button>
                 </Tooltip>
-                <Tooltip title={t("experts.reloadAgent")}>
-                  <button
-                    type="button"
-                    className={styles.tableActionBtn}
-                    disabled={isTransient || actionLoadingId === row.agent_id}
-                    onClick={() => void handleReload(row)}
-                    aria-label={t("experts.reloadAgent")}
-                  >
-                    <RefreshCw size={13} />
-                  </button>
-                </Tooltip>
+                {!row.isolated && (
+                  <Tooltip title={t("experts.reloadAgent")}>
+                    <button
+                      type="button"
+                      className={styles.tableActionBtn}
+                      disabled={isTransient || actionLoadingId === row.agent_id}
+                      onClick={() => void handleReload(row)}
+                      aria-label={t("experts.reloadAgent")}
+                    >
+                      <RefreshCw size={13} />
+                    </button>
+                  </Tooltip>
+                )}
                 <Tooltip title={t("common.edit", "Edit")} mouseEnterDelay={0.5}>
                   <button
                     type="button"
@@ -512,13 +484,11 @@ export default function AgentExpertsTable({
                   onSubagents={() => openSubagentCatalog(row.agent_id)}
                   onTools={() => setToolSettingsAgentId(row.agent_id)}
                   onPlugins={() => setPluginCatalogAgentId(row.agent_id)}
-                  onMbti={() => openMbtiCatalog(row.agent_id)}
                   onMemory={() => setMemoryCatalogAgentId(row.agent_id)}
-                  onChannels={() => setChannelCatalogAgentId(row.agent_id)}
                 />
               </>
             )}
-            {chatReady ? (
+            {isCompanyDesktop() && row.kind !== "team" && chatReady ? (
               <button
                 type="button"
                 className={styles.tableChatBtn}
@@ -529,6 +499,7 @@ export default function AgentExpertsTable({
                 <ChevronRight size={13} />
               </button>
             ) : isOwner &&
+              !row.isolated &&
               (state === "failed" ||
                 state === "stopped" ||
                 state === "created") ? (
@@ -586,11 +557,6 @@ export default function AgentExpertsTable({
         open={pluginCatalogAgentId !== null}
         onClose={() => setPluginCatalogAgentId(null)}
       />
-      <ChannelCatalogDrawer
-        agentId={channelCatalogAgentId ?? ""}
-        open={channelCatalogAgentId !== null}
-        onClose={() => setChannelCatalogAgentId(null)}
-      />
       <MemoryCatalogDrawer
         agentId={memoryCatalogAgentId ?? ""}
         open={memoryCatalogAgentId !== null}
@@ -616,19 +582,6 @@ export default function AgentExpertsTable({
               )
               .catch(() => setInstalledSubagentSlugs(new Set()));
           }
-        }}
-      />
-      <MbtiCatalogDrawer
-        open={mbtiCatalogOpen}
-        agentId={mbtiAgentId}
-        onClose={() => {
-          setMbtiCatalogOpen(false);
-          setMbtiAgentId(null);
-        }}
-        onApplied={() => {
-          setMbtiCatalogOpen(false);
-          setMbtiAgentId(null);
-          void refreshAgents({ silent: true, force: true });
         }}
       />
     </>

@@ -20,7 +20,7 @@ from octop.infra.cron.trigger import build_trigger
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.users.password import hash_password
-from octop.infra.utils.ulid import new_cron_id, new_ulid
+from octop.infra.utils.ulid import new_cron_id
 
 logger = logging.getLogger(__name__)
 
@@ -46,21 +46,6 @@ def _provider_row_to_dict(row: Any) -> dict[str, Any]:
         "models": row.get_models(),
         "note": row.note,
         "enabled": bool(row.enabled),
-    }
-
-
-def _channel_row_to_dict(row: Any) -> dict[str, Any]:
-    try:
-        config = json.loads(row.config_json or "{}")
-    except json.JSONDecodeError:
-        config = {}
-    return {
-        "id": row.channel_id,
-        "channel_id": row.channel_id,
-        "name": row.name,
-        "kind": row.kind,
-        "enabled": bool(row.enabled),
-        "config": config,
     }
 
 
@@ -420,82 +405,6 @@ def set_active_model_offline(
     with open_cli_services(home) as svc:
         svc.settings_repo.set_active_model(provider_name, model)
         return {"provider_name": provider_name, "model": model}
-
-
-# ── Channels ─────────────────────────────────────────────────────────────────
-
-
-def list_channels_offline(agent_id: str, *, home: Path | None = None) -> list[dict[str, Any]]:
-    with open_cli_services(home) as svc:
-        return [_channel_row_to_dict(r) for r in svc.channel_repo.list_by_agent(agent_id)]
-
-
-def get_channel_offline(
-    agent_id: str, channel_id: str, *, home: Path | None = None
-) -> dict[str, Any]:
-    with open_cli_services(home) as svc:
-        row = svc.channel_repo.get(channel_id)
-        if row is None or row.agent_id != agent_id:
-            raise OctopError(ErrorCode.NOT_FOUND, f"channel {channel_id!r} not found")
-        return _channel_row_to_dict(row)
-
-
-def create_channel_offline(
-    *,
-    agent_id: str,
-    user_id: int,
-    kind: str,
-    name: str,
-    config: dict[str, Any],
-    home: Path | None = None,
-) -> dict[str, Any]:
-    channel_id = new_ulid()
-    with open_cli_services(home) as svc:
-        if svc.agent_repo.get(agent_id) is None:
-            raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
-        svc.channel_repo.create(
-            channel_id=channel_id,
-            agent_id=agent_id,
-            user_id=user_id,
-            kind=kind,
-            name=name,
-            config_json=json.dumps(config),
-        )
-        row = svc.channel_repo.get(channel_id)
-        assert row is not None
-        return _channel_row_to_dict(row)
-
-
-def patch_channel_offline(
-    agent_id: str,
-    channel_id: str,
-    *,
-    name: str | None = None,
-    config: dict[str, Any] | None = None,
-    enabled: bool | None = None,
-    home: Path | None = None,
-) -> dict[str, Any]:
-    with open_cli_services(home) as svc:
-        row = svc.channel_repo.get(channel_id)
-        if row is None or row.agent_id != agent_id:
-            raise OctopError(ErrorCode.NOT_FOUND, f"channel {channel_id!r} not found")
-        svc.channel_repo.update(
-            channel_id,
-            name=name,
-            config_json=json.dumps(config) if config is not None else None,
-            enabled=enabled,
-        )
-        updated = svc.channel_repo.get(channel_id)
-        assert updated is not None
-        return _channel_row_to_dict(updated)
-
-
-def delete_channel_offline(agent_id: str, channel_id: str, *, home: Path | None = None) -> None:
-    with open_cli_services(home) as svc:
-        row = svc.channel_repo.get(channel_id)
-        if row is None or row.agent_id != agent_id:
-            raise OctopError(ErrorCode.NOT_FOUND, f"channel {channel_id!r} not found")
-        svc.channel_repo.delete(channel_id)
 
 
 # ── Threads ──────────────────────────────────────────────────────────────────

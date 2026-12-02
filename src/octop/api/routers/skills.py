@@ -44,6 +44,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from octop.api.common.agent import require_agent_owner_row, require_agent_row
+from octop.api.common.skillhub import require_public_skillhub, require_public_skillhub_for_url
 from octop.api.deps import current_user, get_server, require_permission
 from octop.infra.agents.manager import (
     skill_package_ids_list,
@@ -51,6 +52,7 @@ from octop.infra.agents.manager import (
 from octop.infra.agents.manager import (
     skills_disabled_set as _disabled_set,
 )
+from octop.infra.backend.isolation import isolation_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.skills.presentation import apply_skill_presentation
 from octop.infra.skills.skill_package_store import SkillPackageStore, normalize_copy_policy
@@ -107,6 +109,9 @@ async def _ctx(
 
         ExpertAccess(server.services).assert_manage(agent_id)
     cfg = registry.get_config(agent_id)
+    if isolation_enabled(getattr(server, "config", None)):
+        workspace = await asyncio.to_thread(registry.workspace_for_agent, agent_id)
+        return _AgentCtx(runtime=row, workspace=workspace, config=cfg)
     agent = (
         await registry.ensure_runtime(agent_id)
         if getattr(registry, "runtime_shards", None) is not None
@@ -472,6 +477,13 @@ async def list_skills(
     row = require_agent_row(agent_id, user=user, as_user=as_user, server=server)
     if resources is not None and resources.access.repo.instance(agent_id) is not None:
         return cast(list[dict[str, Any]], await resources.skill_summaries(row.user_id, agent_id))
+    if isolation_enabled(getattr(server, "config", None)):
+        return cast(
+            list[dict[str, Any]],
+            await server.app_runtime.agent_registry.list_skill_summaries(
+                agent_id, locale=resolve_request_locale(request)
+            ),
+        )
     await _ctx(agent_id, user=user, as_user=as_user, server=server, owner_only=False)
     if resources is not None:
         await resources.prepare(agent_id)
@@ -1009,6 +1021,7 @@ async def import_skill_from_url(
     bundle_url = body.bundle_url.strip()
     if not bundle_url:
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, "bundle_url is required")
+    require_public_skillhub_for_url(server, user, bundle_url)
     if not is_supported_skill_url(bundle_url):
         raise OctopError.localized(ErrorCode.SKILL_IMPORT_UNSUPPORTED_URL, locale)
 
@@ -1369,18 +1382,22 @@ async def hub_search_skills_global(
     request: Request,
     q: str = "",
     limit: int = 50,
-    _user: Any = Depends(current_user),
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     """Browse SkillHub while composing a new expert (no agent exists yet)."""
+    require_public_skillhub(server, user)
     return await _hub_search(request, q=q, limit=limit)
 
 
 @router.get("/skills/hub/rankings", summary="SkillHub rankings without an agent")
 async def hub_rankings_global(
     type: str = "all",
-    _user: Any = Depends(current_user),
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Browse SkillHub rankings while composing a new expert."""
+    require_public_skillhub(server, user)
     return await _hub_rankings(type)
 
 
@@ -1399,6 +1416,7 @@ async def hub_search_skills(
     The agent_id param is accepted for auth/routing symmetry with
     the install endpoint but is not used for the search itself.
     """
+    require_public_skillhub(server, user)
     require_agent_owner_row(agent_id, user=user, as_user=as_user, server=server)
     return await _hub_search(request, q=q, limit=limit)
 
@@ -1420,6 +1438,7 @@ async def hub_rankings(
     env var, else https://api.skillhub.cn. The agent_id is accepted for
     auth/routing symmetry with search/install; rankings are global.
     """
+    require_public_skillhub(server, user)
     require_agent_owner_row(agent_id, user=user, as_user=as_user, server=server)
     return await _hub_rankings(type)
 
@@ -1437,6 +1456,7 @@ async def hub_install_skill(
     Public skills are downloaded and validated directly over HTTP. The CLI is
     retained as a compatibility fallback for unsupported registry flows.
     """
+    require_public_skillhub(server, user)
     from fastapi import HTTPException  # noqa: PLC0415
 
     from octop.infra.skills.install import (  # noqa: PLC0415

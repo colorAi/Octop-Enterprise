@@ -1,7 +1,9 @@
 """Apply numbered SQL migrations.
 
-Each file is ``NNN_description.sql`` (SQLite) or ``NNN_description.pg.sql``
-(PostgreSQL). Version is stored in ``_schema_version``.
+Migrations ``001``–``036`` are paired ``NNN_description.sql`` (SQLite) and
+``NNN_description.pg.sql`` (PostgreSQL). Starting from ``037``, server control-plane
+migrations are PostgreSQL-only (``NNN_description.pg.sql``); SQLite remains frozen
+at version ``36`` for desktop local caches and legacy unit tests.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from octop.infra.utils.ulid import new_ulid
 
 _MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _SQL_STMT_RE = re.compile(r";\s*\n")
+SQLITE_MAX_SCHEMA_VERSION = 36
 
 
 def initialize_checkpoints(db: PostgresPool, conninfo: str) -> None:
@@ -62,7 +65,10 @@ def _discover(dialect: str = "sqlite") -> list[tuple[int, Path]]:
                 continue
             m = re.match(r"^(\d{3})_.*\.sql$", name)
         if m:
-            out.append((int(m.group(1)), entry))
+            version = int(m.group(1))
+            if dialect != "postgresql" and version > SQLITE_MAX_SCHEMA_VERSION:
+                continue
+            out.append((version, entry))
     seen: dict[int, Path] = {}
     for version, path in out:
         prior = seen.get(version)
@@ -2119,7 +2125,10 @@ def run_migrations(db: DatabasePool) -> None:
     if isinstance(db, PostgresPool):
         # One initialization job at a time, including compatibility repairs.
         # The lock lives on a dedicated checked-out session until all work ends.
+        from octop.infra.db.installation import claim_database
+
         with db.migration_lock():
+            claim_database(db)
             _run_migrations(db)
         return
     _run_migrations(db)
@@ -2188,4 +2197,13 @@ def _run_migrations(db: DatabasePool) -> None:
     _ensure_sandbox_budget_schema(db)
     _ensure_optional_model_limit(db)
     _ensure_source_definition_trigger(db)
+    if db.dialect == "postgresql" and "desktop_approved_at" not in _table_columns(db, "cron_jobs"):
+        # Earlier 1.1 previews already recorded 037. Apply only its new additive
+        # block, leaving the original workspace cleanup and watermark untouched.
+        sql = (_MIGRATIONS_DIR / "037_containerless_and_pg_only.pg.sql").read_text(encoding="utf-8")
+        start = sql.index("ALTER TABLE cron_jobs ADD COLUMN IF NOT EXISTS desktop_project_id")
+        with db.transaction() as conn:
+            _apply_postgresql_migration(
+                conn, sql[start : sql.index("UPDATE _schema_version", start)]
+            )
     _grant_default_nav_permissions(db)

@@ -66,8 +66,11 @@ class Connection:
 
 
 class DeviceManager:
-    def __init__(self, repo: DeviceRepo, *, execution: Any = None) -> None:
+    def __init__(
+        self, repo: DeviceRepo, *, execution: Any = None, installation_id: str | None = None
+    ) -> None:
         self.repo = repo
+        self.installation_id = installation_id
         self.execution = execution
         self.connections: dict[str, Connection] = {}
         self.closed = False
@@ -100,6 +103,8 @@ class DeviceManager:
             if len(raw.encode()) > MAX_FRAME_BYTES:
                 raise _error("frame_too_large")
             hello = Hello.model_validate_json(raw)
+            if self.installation_id and not hello.installation_scoped:
+                raise _error("device_identity_mismatch")
             credential: str | None = None
             if hello.type == "pair":
                 if not hello.credential.startswith("octop-pair."):
@@ -150,6 +155,7 @@ class DeviceManager:
             self.connections[device_id] = conn
             ready = {
                 "type": "ready",
+                "installation_id": self.installation_id,
                 "device_id": device_id,
                 "owner_user_id": row["owner_user_id"],
                 "protocol_version": hello.protocol_version,

@@ -13,6 +13,9 @@ SEARCH_TOOLS = (
 )
 
 
+GROUP_SOURCE_TOOL_NAMES = frozenset((*SEARCH_TOOLS, "generate_image", "generate_video"))
+
+
 def source_tool_policy(config: dict[str, Any]) -> dict[str, Any]:
     disabled = tools_disabled_set(config)
     searches = [

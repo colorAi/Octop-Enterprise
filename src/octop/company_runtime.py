@@ -74,6 +74,8 @@ def main() -> None:
                         result = await runtime.project_rpc(params)
                     elif method == "steer_remove":
                         result = runtime.steering.remove(params)
+                    elif method == "hitl_set_policy":
+                        result = runtime.steering.approvals.update(params)
                     elif method == "hitl_resume":
                         result = runtime.steering.approvals.resolve(params)
                     else:

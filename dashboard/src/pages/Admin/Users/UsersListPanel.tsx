@@ -96,9 +96,6 @@ import type { OctopAgent } from "../../../context/AgentContext";
 import { AgentCard } from "../../Experts/components/AgentCard";
 import EditAgentDrawer from "../../Experts/components/EditAgentDrawer";
 import InviteDrawer from "./InviteDrawer";
-import RootDirSelect from "../../Experts/components/RootDirSelect";
-import { fetchFilesystemDefaults } from "../../Experts/components/agentBackendForm";
-import { HOST_FS_ROOT } from "../../Experts/components/rootDirTree";
 import expertStyles from "../../Experts/index.module.less";
 import styles from "./index.module.less";
 import {
@@ -125,8 +122,6 @@ export function permFullLabel(item: PermissionCatalogItem): string {
 }
 
 export interface PolicyFormValues {
-  limit_workspace_root?: boolean;
-  workspace_root_dir?: string;
   limit_token_quota?: boolean;
   token_quota?: number | null;
   limit_max_agents?: boolean;
@@ -157,14 +152,8 @@ interface ResetValues {
   confirm: string;
 }
 
-function policyFieldsFromRole(
-  role: UserRole,
-  workspaceRootAllowed: boolean,
-): PolicyFormValues {
+function policyFieldsFromRole(role: UserRole): PolicyFormValues {
   return {
-    limit_workspace_root:
-      workspaceRootAllowed && Boolean(role.workspace_root_dir),
-    workspace_root_dir: role.workspace_root_dir ?? undefined,
     limit_token_quota: role.token_quota != null,
     token_quota: role.token_quota ?? undefined,
     limit_max_agents: role.max_agents != null,
@@ -174,7 +163,6 @@ function policyFieldsFromRole(
 
 function UserRoleField({
   roles,
-  workspaceRootAllowed,
   staleName,
   confirmOverwrite,
   actorIsAdmin,
@@ -183,7 +171,6 @@ function UserRoleField({
   disabled,
 }: {
   roles: UserRole[];
-  workspaceRootAllowed: boolean;
   staleName?: string | null;
   confirmOverwrite?: boolean;
   actorIsAdmin?: boolean;
@@ -218,7 +205,7 @@ function UserRoleField({
     };
     if (role.system_role !== "admin") {
       next.permissions = [...role.permissions];
-      Object.assign(next, policyFieldsFromRole(role, workspaceRootAllowed));
+      Object.assign(next, policyFieldsFromRole(role));
     } else {
       next.permissions = [];
     }
@@ -438,19 +425,11 @@ const FIELD_ICON_PROPS = {
   style: { color: "var(--fn-text-tertiary)" },
 };
 
-export function policyPayload(
-  values: PolicyFormValues,
-  options: { workspaceRootAllowed: boolean },
-): {
-  workspace_root_dir: string | null;
+export function policyPayload(values: PolicyFormValues): {
   token_quota: number | null;
   max_agents: number | null;
 } {
   return {
-    workspace_root_dir:
-      options.workspaceRootAllowed && values.limit_workspace_root
-        ? values.workspace_root_dir?.trim() || null
-        : null,
     token_quota: values.limit_token_quota ? values.token_quota ?? null : null,
     max_agents: values.limit_max_agents ? values.max_agents ?? null : null,
   };
@@ -458,16 +437,9 @@ export function policyPayload(
 
 export function rolePoliciesFromForm(
   values: PolicyFormValues,
-  options: { workspaceRootAllowed: boolean },
 ): { name: string; value: string }[] {
-  const flat = policyPayload(values, options);
+  const flat = policyPayload(values);
   const policies: { name: string; value: string }[] = [];
-  if (flat.workspace_root_dir) {
-    policies.push({
-      name: "workspace_root_dir",
-      value: flat.workspace_root_dir,
-    });
-  }
   if (flat.token_quota != null) {
     policies.push({ name: "token_quota", value: String(flat.token_quota) });
   }
@@ -600,58 +572,13 @@ function MaxAgentsInput({ value, onChange }: MaxAgentsInputProps) {
   );
 }
 
-export function ResourcePolicyFields({
-  fsTreeRoots,
-  workspaceRootAllowed,
-}: {
-  fsTreeRoots: string[];
-  workspaceRootAllowed: boolean;
-}) {
+export function ResourcePolicyFields() {
   const { t } = useTranslation();
   return (
     <div className={`${styles.createSection} ${styles.policySection}`}>
       <div className={styles.createSectionTitle}>
         {t("adminUsers.createSectionPolicy")}
       </div>
-      <Form.Item
-        label={t("adminUsers.policyWorkspaceRoot")}
-        extra={
-          workspaceRootAllowed
-            ? t("adminUsers.policyWorkspaceRootHint", {
-                localShell: t("experts.backendModes.localShell"),
-                filesystem: t("experts.backendModes.filesystem"),
-              })
-            : t("adminUsers.policyWorkspaceRootContainerHint")
-        }
-      >
-        <Form.Item name="limit_workspace_root" valuePropName="checked" noStyle>
-          <Switch disabled={!workspaceRootAllowed} />
-        </Form.Item>
-      </Form.Item>
-      {workspaceRootAllowed ? (
-        <Form.Item
-          noStyle
-          shouldUpdate={(prev, cur) =>
-            prev.limit_workspace_root !== cur.limit_workspace_root
-          }
-        >
-          {({ getFieldValue }) =>
-            getFieldValue("limit_workspace_root") ? (
-              <Form.Item
-                name="workspace_root_dir"
-                rules={[
-                  {
-                    required: true,
-                    message: t("adminUsers.policyWorkspaceRootRequired"),
-                  },
-                ]}
-              >
-                <RootDirSelect treeRoots={fsTreeRoots} />
-              </Form.Item>
-            ) : null
-          }
-        </Form.Item>
-      ) : null}
       <Form.Item
         label={t("adminUsers.policyTokenQuota")}
         extra={t("adminUsers.policyTokenQuotaHint")}
@@ -1266,8 +1193,6 @@ export default function UsersListPanel() {
   const { viewMode, setViewMode, showCardView } = useCardTableView("table");
   const [permCatalog, setPermCatalog] = useState<PermissionCatalogItem[]>([]);
   const [userRoles, setUserRoles] = useState<UserRole[]>([]);
-  const [fsTreeRoots, setFsTreeRoots] = useState<string[]>([HOST_FS_ROOT]);
-  const [workspaceRootAllowed, setWorkspaceRootAllowed] = useState(true);
 
   const permLabelByKey = useMemo(() => {
     const map = new Map<string, string>();
@@ -1602,21 +1527,6 @@ export default function UsersListPanel() {
       .catch(() => {
         if (!signal.aborted) setUserRoles([]);
       });
-    fetchFilesystemDefaults()
-      .then((defaults) => {
-        if (signal.aborted) return;
-        setFsTreeRoots(
-          defaults.browse_roots?.length
-            ? defaults.browse_roots
-            : [defaults.tree_root],
-        );
-        setWorkspaceRootAllowed(!defaults.in_container);
-      })
-      .catch(() => {
-        if (signal.aborted) return;
-        setFsTreeRoots([HOST_FS_ROOT]);
-        setWorkspaceRootAllowed(true);
-      });
     return () => controller.abort();
   }, [currentUserId]);
 
@@ -1633,7 +1543,7 @@ export default function UsersListPanel() {
           role: values.role,
           permissions: values.role === "admin" ? [] : values.permissions ?? [],
           role_name: values.role_name?.trim() || null,
-          ...policyPayload(values, { workspaceRootAllowed }),
+          ...policyPayload(values),
         }),
       });
       if (pendingUserAvatar) {
@@ -1686,13 +1596,11 @@ export default function UsersListPanel() {
       email: undefined,
       password: undefined,
       confirm: undefined,
-      limit_workspace_root: false,
-      workspace_root_dir: undefined,
       limit_token_quota: false,
       token_quota: undefined,
       limit_max_agents: false,
       max_agents: undefined,
-      ...(userRole ? policyFieldsFromRole(userRole, workspaceRootAllowed) : {}),
+      ...(userRole ? policyFieldsFromRole(userRole) : {}),
     });
     setPendingUserAvatar(null);
     setPendingUserIcon(null);
@@ -1714,12 +1622,6 @@ export default function UsersListPanel() {
       role: matched?.user_role_id ?? row.role,
       permissions: [...(row.permissions ?? [])],
       role_name: row.role_name ?? matched?.user_role_name ?? undefined,
-      limit_workspace_root: workspaceRootAllowed
-        ? Boolean(row.workspace_root_dir)
-        : false,
-      workspace_root_dir: workspaceRootAllowed
-        ? row.workspace_root_dir ?? undefined
-        : undefined,
       limit_token_quota: row.token_quota != null,
       token_quota: row.token_quota ?? undefined,
       limit_max_agents: row.max_agents != null,
@@ -1770,7 +1672,7 @@ export default function UsersListPanel() {
             values.role === "admin" ? undefined : knowledgeIds ?? undefined,
           model_access:
             values.role === "admin" ? undefined : modelSelection ?? undefined,
-          ...policyPayload(values, { workspaceRootAllowed }),
+          ...policyPayload(values),
         }),
       });
       setEditTarget(null);
@@ -2329,7 +2231,6 @@ export default function UsersListPanel() {
           initialValues={{
             role: "user",
             permissions: [],
-            limit_workspace_root: false,
             limit_token_quota: false,
             limit_max_agents: false,
           }}
@@ -2436,11 +2337,7 @@ export default function UsersListPanel() {
               <CircleHelp size={15} strokeWidth={2} />
               <span>{t("adminUsers.permEditHint")}</span>
             </div>
-            <UserRoleField
-              roles={userRoles}
-              workspaceRootAllowed={workspaceRootAllowed}
-              actorIsAdmin={actorIsAdmin}
-            />
+            <UserRoleField roles={userRoles} actorIsAdmin={actorIsAdmin} />
             <Form.Item
               noStyle
               shouldUpdate={(prev, cur) => prev.role !== cur.role}
@@ -2468,10 +2365,7 @@ export default function UsersListPanel() {
             </Form.Item>
           </div>
 
-          <ResourcePolicyFields
-            fsTreeRoots={fsTreeRoots}
-            workspaceRootAllowed={workspaceRootAllowed}
-          />
+          <ResourcePolicyFields />
         </Form>
       </Drawer>
 
@@ -2624,7 +2518,6 @@ export default function UsersListPanel() {
             </div>
             <UserRoleField
               roles={userRoles}
-              workspaceRootAllowed={workspaceRootAllowed}
               confirmOverwrite
               actorIsAdmin={actorIsAdmin}
               disabled={Boolean(editTarget && isSelfAdmin(editTarget))}
@@ -2676,10 +2569,7 @@ export default function UsersListPanel() {
             </Form.Item>
           </div>
 
-          <ResourcePolicyFields
-            fsTreeRoots={fsTreeRoots}
-            workspaceRootAllowed={workspaceRootAllowed}
-          />
+          <ResourcePolicyFields />
           {actorIsAdmin && editTarget && editTarget.role !== "admin" && (
             <div className={styles.createSection}>
               <div className={styles.createSectionTitle}>

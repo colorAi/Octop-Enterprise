@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "octop"
-version = "1.0.1b5"
+version = "1.1.0b1"
 description = "Octop Enterprise: self-hosted enterprise AI collaboration with local task execution"
 readme = "README.md"
 license = { text = "MIT" }
@@ -21,7 +21,8 @@ dependencies = [
     "apscheduler>=3.10,<4",
     "argon2-cffi>=23.1",
     "pyjwt>=2.8",
-    "octop-harness[all]==1.0.3",
+    "octop-harness[all]>=1.0.3,<1.1",
+    "packaging>=23",
     "octop-memory>=1.0.1",
     "lark-oapi>=1.7.3",
     "octop-gateway>=1.0.2",
@@ -30,11 +31,7 @@ dependencies = [
     "edge-tts>=6.1",
     "segno>=1.6",
     "websockets>=13.0",
-    "acme>=5.6.0",
-    "josepy>=2.2.0",
     "boto3>=1.40.61",
-    "octop-browser>=1.0.0",
-    "playwright>=1.40",
     "psycopg[binary,pool]>=3.2",
     "langgraph-checkpoint-postgres>=2.0",
     "mcp>=1.9,<2",
@@ -63,12 +60,10 @@ dev = [
     "build>=1.0",
     "xlwt>=1.3",
 ]
-# Kept for backward compatibility; playwright is now a core dependency.
 browser = [
+    "octop-browser>=1.0.0",
     "playwright>=1.40",
 ]
-# Kept for backward compatibility; pillow is now a core dependency.
-desktop = ["mss>=9.0", "pynput>=1.7"]
 # Local ONNX / fastembed embedding models (Models admin local tab).
 local-embedding = ["fastembed>=0.4", "huggingface_hub>=0.20"]
 knowledge-ocr = [
@@ -105,6 +100,7 @@ include = [
     "src/octop/**/*.json",
     "src/octop/**/*.md",
     "src/octop/**/*.sql",
+    "src/octop/**/*.yaml",
     "src/octop/**/*.sh",
     "src/octop/**/*.png",
     "src/octop/dashboard/**/*",
@@ -112,7 +108,6 @@ include = [
     "src/octop/infra/agents/plugins/bundled/**/*",
     "src/octop/infra/agents/subagents/library/**/*",
     "src/octop/infra/agents/subagents/divisions.json",
-    "src/octop/infra/desktop/scripts/**/*",
 ]
 artifacts = [
     "src/octop/dashboard/**/*",
@@ -174,10 +169,6 @@ disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
 module = "octop.api.routers.chat"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.channels"
 disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]

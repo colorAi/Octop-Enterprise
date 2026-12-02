@@ -1,16 +1,8 @@
 import { Tooltip } from "antd";
 import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  CHANNEL_ICONS,
-  CHANNEL_LABEL_KEYS,
-  CHANNEL_LABELS,
-  type ChannelKey,
-} from "../../Agent/Channels/components/constants";
-
-function isChannelKey(value: string): value is ChannelKey {
-  return Object.prototype.hasOwnProperty.call(CHANNEL_ICONS, value);
-}
+import { sessionChannel } from "../../../utils/sessionChannel";
+import expertIcon from "../../../assets/channels/octop.svg";
 
 interface SessionChannelIconProps {
   channelType: string;
@@ -40,16 +32,10 @@ export default function SessionChannelIcon({
     );
   }
 
-  const label = isChannelKey(channelType)
-    ? t(CHANNEL_LABEL_KEYS[channelType], CHANNEL_LABELS[channelType])
-    : channelType;
-  const iconSrc = isChannelKey(channelType)
-    ? CHANNEL_ICONS[channelType]
-    : CHANNEL_ICONS.octopbot;
-
+  const { label, icon } = sessionChannel(channelType, t);
   const img = (
     <img
-      src={iconSrc}
+      src={icon ?? expertIcon}
       alt=""
       className={className}
       style={{

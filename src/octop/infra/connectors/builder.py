@@ -22,25 +22,9 @@ from octop.infra.utils.ulid import new_ulid
 # MCP Streamable HTTP transport (Notion, etc.) requires both content types.
 _MCP_STREAMABLE_HTTP_ACCEPT = "application/json, text/event-stream"
 
-DIDI_MCP_BASE_URL = "https://mcp.didichuxing.com/mcp-servers"
-
 
 def _mcp_http_headers() -> dict[str, str]:
     return {"Accept": _MCP_STREAMABLE_HTTP_ACCEPT}
-
-
-def normalize_weiyun_mcp_token(raw: str) -> str:
-    """Extract MCP token from pasted env vars or WyHeader snippets."""
-    text = raw.strip().strip('"').strip("'")
-    if not text:
-        return ""
-    match = re.search(r"mcp_token=([^\s;,&\"']+)", text, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    match = re.search(r"WEIYUN_MCP_TOKEN\s*=\s*['\"]?([^'\"\s]+)", text, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    return text
 
 
 def normalize_weknora_base_url(raw: str) -> str:
@@ -105,13 +89,6 @@ def build_http_mcp_spec(
 
 
 def _build_remote_spec(entry: ConnectorCatalogEntry, creds: dict[str, Any]) -> dict[str, Any]:
-    if entry.kind == "didi":
-        api_key = str(creds.get("api_key") or "").strip()
-        return {
-            "transport": "http",
-            "url": f"{DIDI_MCP_BASE_URL}?key={quote(api_key, safe='')}",
-            "headers": _mcp_http_headers(),
-        }
     if entry.kind == "dify":
         url = validate_mcp_http_url(str(creds.get("mcp_url") or ""))
         return {
@@ -136,20 +113,6 @@ def _build_remote_spec(entry: ConnectorCatalogEntry, creds: dict[str, Any]) -> d
                 "keywords": "search_key",
             },
         }
-        return spec
-    if entry.kind == "tencent-weiyun":
-        raw = str(creds.get("token") or creds.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw)
-        spec = {
-            "transport": "http",
-            "url": "https://www.weiyun.com/api/v3/mcpserver",
-            "headers": {
-                **_mcp_http_headers(),
-                "WyHeader": f"mcp_token={token}",
-            },
-        }
-        if entry.allowed_tools is not None:
-            spec["allowed_tools"] = list(entry.allowed_tools)
         return spec
     if entry.kind == "tencent-meeting":
         token = str(creds.get("token") or "")
@@ -176,17 +139,6 @@ def _build_remote_spec(entry: ConnectorCatalogEntry, creds: dict[str, Any]) -> d
             "headers": {
                 **_mcp_http_headers(),
                 "Authorization": f"Bearer {token}",
-            },
-        }
-    if entry.kind == "youdao-note":
-        api_key = str(
-            creds.get("token") or creds.get("api_key") or creds.get("access_token") or ""
-        ).strip()
-        return {
-            "transport": "sse",
-            "url": "https://open.mail.163.com/api/ynote/mcp/sse",
-            "headers": {
-                "x-api-key": api_key,
             },
         }
     if is_mcp_oauth_remote(entry):
@@ -243,8 +195,7 @@ def validate_create_credentials(
     out: dict[str, Any] = {}  # pre-declare to avoid mypy no-redef errors
 
     if entry.auth_kind == "personal_token":
-        raw = str(credentials.get("token") or credentials.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw) if entry.kind == "tencent-weiyun" else raw
+        token = str(credentials.get("token") or credentials.get("access_token") or "").strip()
         if not token:
             raise ValueError("token is required")
         return {"token": token}
@@ -340,30 +291,12 @@ def validate_create_credentials(
         api_key = str(credentials.get("api_key") or "").strip()
         if not api_key:
             raise ValueError("api_key is required")
-        if entry.kind == "wechat-reading" and not api_key.startswith("wrk-"):
-            raise ValueError(
-                "微信读书需使用 wrk- 开头的 API Key，请登录 "
-                "https://weread.qq.com/r/weread-skills 获取"
-            )
-        if entry.kind == "qq-music" and not api_key.startswith("qmk-"):
-            raise ValueError(
-                "QQ 音乐需使用 qmk- 开头的 API Key，请登录 "
-                "https://y.qq.com/n/ryqq_v2/qqmusic_skills 获取"
-            )
         if entry.kind == "yuandian" and not api_key.startswith("sk_"):
             raise ValueError(
                 "元典需使用 sk_ 开头的 API Key，请登录 https://open.chineselaw.com/profile 获取"
             )
-        if entry.kind == "didi":
-            return {"api_key": api_key}
         internal_token = new_internal_token()
         out = {"api_key": api_key, "internal_token": internal_token}
-        if entry.kind == "tencent-ima":
-            client_id = str(credentials.get("client_id") or "").strip()
-            if not client_id:
-                raise ValueError("client_id is required for IMA")
-            out["client_id"] = client_id
-            return out
         if entry.kind == "tencent-lexiang":
             company_from = str(
                 credentials.get("company_from") or credentials.get("client_id") or ""
@@ -395,19 +328,11 @@ def validate_create_credentials(
         return out
 
     if entry.auth_kind == "session_cookie":
-        cookie = str(credentials.get("cookie") or credentials.get("ima_cookie") or "").strip()
+        cookie = str(credentials.get("cookie") or "").strip()
         if not cookie:
             raise ValueError("cookie is required")
         internal_token = new_internal_token()
         out = {"cookie": cookie, "internal_token": internal_token}
-        if entry.kind == "tencent-ima":
-            bkn = str(credentials.get("bkn") or credentials.get("ima_bkn") or "").strip()
-            if not bkn:
-                raise ValueError("bkn is required for IMA")
-            out["bkn"] = bkn
-            kbase = str(credentials.get("knowledge_base_id") or "").strip()
-            if kbase:
-                out["knowledge_base_id"] = kbase
         return out
 
     if entry.auth_kind == "api_credentials":
@@ -660,11 +585,8 @@ def inject_missing_gateway_tools(
         )
         return
     agent.inject_mcp_tools(extra)
-    tool_set = mcp_tool_names(getattr(agent, "_mcp_tools", []))
-    ima_names = sorted(n for n in tool_set if n.startswith("tencent-ima__") or "_ima__" in n)
     logger.info(
-        "Injecting %d in-process gateway MCP tools for agent %s (HTTP load missed); ima_tools=%s",
+        "Injecting %d in-process gateway MCP tools for agent %s (HTTP load missed)",
         len(extra),
         agent_id,
-        ima_names,
     )

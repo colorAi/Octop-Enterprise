@@ -31,7 +31,7 @@ class SourcePublicationMiddleware:
                 or bool(re.fullmatch(r"/api/agents/from-expert/[^/]+", path))
                 or bool(
                     re.match(
-                        r"/api/agents/[^/]+/(?:workspace|skills|initialize|bootstrap|clone|avatar)(?:/|$)",
+                        r"/api/agents/[^/]+/(?:workspace|skills|initialize|bootstrap|clone|avatar|tool-settings)(?:/|$)",
                         path,
                     )
                 )

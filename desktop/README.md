@@ -132,13 +132,12 @@ rather than silently replaced.
 Company expert chat executes through `window.__octopRuntime` and the native
 stdio worker (`launch.py company-runtime`). Employees see the working folder,
 not a local/auto/server selector. Runtime failure never falls back to server
-execution; contacts and employee messaging are independent. Browser clients keep
-the existing device-tool flow. Existing server-executed histories remain readable
+execution; contacts and employee messaging are independent. Employees can review and revoke paired devices from the web dashboard. The desktop pairs automatically at sign-in. Existing server-executed histories remain readable
 and are rejected for local continuation; start a new expert conversation.
-The local runtime excludes autonomous expert teams and external connectors.
+In Craft mode the employee can select company HTTP MCP connectors for the turn. The desktop approves their use and the server checks access and invokes the tool with its stored credentials. In company groups, employees can mention one authorized group expert per message. See the [group expert guide](../docs/user/group-experts_EN.md).
 The worker reads the company checkpoint once per graph namespace, persists graph state in account-scoped `tasks/<task-id>/graph.sqlite`, and records ordered writes in a durable checkpoint outbox. It uploads checkpoints in bounded, idempotent batches when a turn settles. Completed execution and receipt synchronization have separate states; failed delivery retries without invoking tools. Restart reconciliation uploads saved writes before final history/status and never restarts the graph. New workers require the server's `checkpoint_batches` capability; rebuild the server and employee runtime together.
 
-Model streams use a ten-minute read-idle budget. Only transient model failures before the first returned chunk are retried, at most three times; partial streams and policy failures are not retried. Ordinary company API requests retain their two-minute timeout, and image generation retains its fifteen-minute budget. Commands default to fifteen minutes with a one-hour per-call ceiling; bounded, throttled stdout/stderr previews carry the tool-call identity through native IPC. This does not add detached background jobs.
+Model streams use a ten-minute read-idle budget. Compatible clients reconnect for up to ten minutes using the same model stream ID and the last received frame number. The server retains the original response until the task settles. A provider failure before output may start a new attempt. A provider failure after output ends that model step. Ordinary company API requests retain their two-minute timeout, and image generation retains its fifteen-minute budget. Commands default to fifteen minutes with a one-hour per-call ceiling; bounded, throttled stdout/stderr previews carry the tool-call identity through native IPC. This does not add detached background jobs.
 Compatible clients import uploaded expert attachments and forwarded company
 attachments into the local task folder before starting a turn. Arbitrary external
 attachment URLs are not accepted. Mid-task steering currently supports text only.
@@ -196,10 +195,10 @@ the source commit and local changes. Build from a checkout of the target release
 For an exported source archive, initialize a local Git repository and commit the
 imported sources before packaging. Server Docker builds do not require Git history.
 
-Install dashboard dependencies with `npm ci --prefix dashboard` first. Use `--platform windows` for both Windows architectures, `--platform darwin` for the Mac universal package, or `--platform all` (the default) for all targets. Each selected platform requires both architecture payloads.
+Install dashboard dependencies with `npm ci --prefix dashboard` first. Use `--platform windows` for both Windows installers or `--platform darwin --arch universal` for one DMG that runs on Apple silicon and Intel Macs. To build all three release installers together, supply all four runtime payloads and run the following command.
 
 ```bash
-python3 desktop/package-company.py --platform all \
+python3 desktop/package-company.py --platform all --arch universal \
   --output /absolute/fresh-release/client \
   --webview2-dir /absolute/microsoft-offline-installers \
   --runtime-dir /absolute/verified-offline-payloads \
@@ -212,10 +211,9 @@ Use a fresh output parent on each build: the script refuses an existing sibling 
 and `windows-arm64/` (only requested platforms are needed). Each directory must
 contain `runtime/`, `packages/`, `launch.py`, and `tools/ffmpeg[.exe]` plus
 `tools/ffprobe[.exe]`. Install dependencies while preparing the payload, never on
-the employee machine. The package requires octop-harness 1.0.3, pandas, openpyxl,
-python-docx, python-pptx, pypdf and Pillow. Run the supplied
+the employee machine. Build slim client payloads with `bash desktop/portable/package.sh --client-only <plat>`. The package requires `octop.engine` 1.1.0 (with `engine/rules/dangerous_shell_commands.yaml` and no `octop-harness`), `pandas`, `openpyxl`, `python-docx`, `python-pptx`, `pypdf`, `Pillow`, and `truststore`, while preserving bundled third-party licenses. Run the supplied
 `desktop/portable/verify_company_runtime.py <payload>` **using that payload's
-Python on its target OS/architecture**; it imports the engine and exercises
+Python on its target OS/architecture**; it boots `launch.py company-runtime` for an IPC `status` check, verifies bundled guard rules, and exercises
 Excel/Word/PPT/PDF/images/FFmpeg/terminal, producing `company-runtime-build.json`.
 The packager refuses missing dependencies and mismatched verification records. Target smoke-test records are optional for cross-packaging; their absence is recorded as unverified, never as passed. It generates SHA-256 manifests; the shell verifies
 all listed files before first launch. Tool payload updates use content-addressed
@@ -250,9 +248,8 @@ staging directory; abandoned `.new` directories older than 24 hours and interrup
 collection directories are reclaimed on subsequent successful launches. If the
 process inventory is unavailable, maintenance is deferred.
 
-The runtime requires Harness 1.0.3 and Gateway 1.0.2 or later, as specified by
-the source dependencies. Rebuild the company runtime payload and native shell
-together; Harness 1.0.2 payloads fail the server/client version check.
+The runtime uses the built-in `octop.engine` 1.1.0 runtime (without `octop-harness`). Rebuild the company runtime payload and native shell
+together so the Python and YAML rule digests match the release manifest.
 The shell supports text steering and withdrawal over nonce-bound IPC. While a
 task is running, queue a draft and choose **插入 / Steer** to add it at the next
 completed tool batch (or the end of a text-only reply). Older shells retain queued
@@ -266,9 +263,10 @@ Windows/macOS installation acceptance.
 
 Supply `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` and
 `MicrosoftEdgeWebView2RuntimeInstallerARM64.exe` from Microsoft's official
-WebView2 download page. The script builds a macOS 13+ universal DMG and separate
-Windows amd64/arm64 installers, includes offline WebView2, and writes SHA-256
+WebView2 download page. By default the script builds separate macOS 13+ `arm64`/`amd64` DMGs (pass `--arch universal` for a universal DMG) and separate
+Windows `amd64`/`arm64` installers, includes offline WebView2, and writes SHA-256
 checksums. Build staging is outside the repository, beside the output directory.
+For macOS 13 support, inspect bundled native libraries with `vtool -show-build`. If `packages/sqlite_vec/vec0.dylib` declares a minimum above 13.0, rebuild that architecture from the locked extension source with `-mmacosx-version-min=13.0`. Load the extension with the bundled Python, run `SELECT vec_version()`, then repeat the runtime verification.
 Employees configure the server address at sign-in. Developer ID signing is
 optional; notarization and Windows Authenticode signing are separate release
 steps. Windows installation still requires validation on a Windows machine.

@@ -37,7 +37,14 @@ def test_legacy_users_table_gets_locale_column(tmp_path: Path):
     pool = SqlitePool(tmp_path / "legacy.db")
     with pool.connect() as conn:
         conn.executescript(
+            (
+                Path(__file__).resolve().parents[2]
+                / "src/octop/infra/db/migrations/001_initial.sql"
+            ).read_text(encoding="utf-8")
+        )
+        conn.executescript(
             """
+            DROP TABLE users;
             CREATE TABLE users (
               id            INTEGER PRIMARY KEY AUTOINCREMENT,
               username      TEXT UNIQUE NOT NULL,
@@ -47,8 +54,7 @@ def test_legacy_users_table_gets_locale_column(tmp_path: Path):
               disabled      INTEGER NOT NULL DEFAULT 0,
               created_at    INTEGER NOT NULL
             );
-            CREATE TABLE _schema_version (version INTEGER NOT NULL);
-            INSERT INTO _schema_version(version) VALUES (8);
+            UPDATE _schema_version SET version = 8;
             INSERT INTO users(username, password_hash, role, created_at)
             VALUES ('legacy', 'h', 'admin', 0);
             """

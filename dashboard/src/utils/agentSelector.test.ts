@@ -8,21 +8,9 @@ import {
 } from "./agentSelector";
 
 describe("labelSelectorGroups", () => {
-  it("labels local and remote groups", () => {
-    const groups = labelSelectorGroups(
-      [
-        { agent_id: "local-1" },
-        {
-          agent_id: "bridge:c1:a1",
-          bridge: true,
-          bridge_connection_id: "c1",
-          bridge_connection_name: "云端",
-        },
-      ],
-      "专家",
-      (name) => `${name}·专家`,
-    );
-    expect(groups.map((group) => group.label)).toEqual(["专家", "云端·专家"]);
+  it("groups local experts under the provided label", () => {
+    const groups = labelSelectorGroups([{ agent_id: "local-1" }], "专家");
+    expect(groups.map((group) => group.label)).toEqual(["专家"]);
   });
 });
 
@@ -31,11 +19,8 @@ describe("showSelectorGroupLabels", () => {
     expect(showSelectorGroupLabels([{ key: "local" }], 0)).toBe(false);
   });
 
-  it("shows labels when teams or remotes exist", () => {
+  it("shows labels when teams exist", () => {
     expect(showSelectorGroupLabels([{ key: "local" }], 1)).toBe(true);
-    expect(showSelectorGroupLabels([{ key: "local" }, { key: "c1" }], 0)).toBe(
-      true,
-    );
   });
 });
 

@@ -5,6 +5,8 @@
 ## Getting started
 
 1. Get the server address, account and a client build that matches the server from your administrator.
+   - On Windows, check **System type** under **Settings → System → About**. Run the installer with `windows-amd64` in its name on Intel or AMD PCs, or `windows-arm64` on ARM PCs.
+   - On Mac, open the `macos-universal` disk image and drag Octop to **Applications**. The same installer works on Apple silicon and Intel Macs.
 2. Expand **Server address** under the sign-in button, enter the company server root URL, then sign in with your account and password. HTTPS is used when the scheme is omitted; use `http://` only when the deployment explicitly uses intranet HTTP.
 3. After signing in, open agent chat and add a project folder from the project sidebar using the system folder picker.
 4. Choose an expert and start a conversation in that project. Describe the file or project you need; when it finishes, open the result card to locate the output.
@@ -27,9 +29,17 @@ Each conversation keeps a fixed project and expert. New tasks use the project's 
 
 The project menu supports renaming, hiding, revoking access and locating a moved folder. Hiding or revoking a project preserves files and history. Locating a moved folder preserves the project identity and conversations; active or unknown tasks must first be resolved, and historical results retain their original paths. Selecting the same folder again reuses its project.
 
-Older local conversations are associated with the original directories recorded by their tasks without moving files. History without a local directory record does not inherit the current project's access. Multiple projects require compatible client, runtime and server components. Older single-folder mode retains the folder controls in **Project settings**; its default folder is not automatically assigned to all new conversations.
+When connecting to a fresh 1.1.0 company installation, sign in, pair the device and choose a project folder in the sidebar, even if the server URL and username are the same. Existing files stay on the computer. Project grants and pending receipts belong to the specific company installation and account. Reconnecting to the same installation reuses that account’s saved projects.
 
 On the **Project settings** page, select **Check tools** to check the local execution engine; expand **Tool details** to see tool versions.
+
+## Running scheduled tasks on your computer
+
+1. Open Cron Jobs for your expert, create an expert task, enter the schedule and instructions, and save. Schedules use the company's server time zone.
+2. Open the task details in the company desktop app on the computer that will run it. Select an authorized project or choose a local folder. Select **Authorize this computer** and confirm the folder, schedule and instructions in the native dialog.
+3. Keep the computer awake with the app running and the account online. You can switch projects or pages. The app runs the task in the chosen folder. Operations covered by an approval rule wait for the employee to confirm. The app reports the result.
+
+While the computer is asleep, off or disconnected, only the latest occurrence of each task is eligible to run. It expires after 24 hours. A busy project waits for its current task to finish. Approve the task again after changing its instructions, schedule, model, conversation settings, folder or designated computer. For an unknown outcome, check the project files and task history. The server can deliver fixed-text reminders directly.
 
 ## Files, models and history
 
@@ -37,19 +47,23 @@ Project files are stored in the authorized folder on this computer. The company 
 
 The project file panel and `@` file mentions use the local directory bound to the current conversation. Text and images can be previewed, and other files can be located in the system file manager. Arbitrary changes in a shared folder are not automatically attributed to the current reply; files written by file tools or explicitly delivered are recorded as task results.
 
-Before each question, the client recalls relevant memory from the company server. Synchronized user messages and replies are indexed there, and explicit durable facts are saved through server memory tools. Memory is isolated by employee expert instance. Existing experts retain their server SQLite stores; new instances use the configured server backend. The native harness disables personal memory databases and expert bootstrap. Project documents are not automatically loaded as personal memory.
+Before each question, the client recalls relevant memory from the company server. Synchronized user messages and replies are indexed there, and explicit durable facts are saved through server memory tools. Memory is isolated by employee expert instance. The enterprise server stores this memory. The native harness disables personal memory databases and expert bootstrap. Project documents are not automatically loaded as personal memory.
 
-After switching to managed assignments, personal experts with earlier conversations remain visible with a **History** label. Open a conversation and select **Continue conversation**. The current instance of the same expert is selected when its identity can be matched; otherwise search for and select a currently assigned expert. Continuation copies the complete transcript and retains the original conversation without resuming its pending operations. An unambiguous earlier expert belonging to the same employee and template contributes its server memory and personal profile to the new instance. Ambiguous matches are not combined, and another employee's or administrator's personal data is never inherited.
+After your administrator switches to managed assignments, open the earlier expert's conversation in its original project and select **Continue conversation**. The client selects the current instance of the same expert when it finds a match. If the expert has changed, search for and select a currently assigned expert. Continuation copies the complete transcript and retains the original conversation without resuming its pending operations. An unambiguous earlier expert belonging to the same employee and template contributes its server memory and personal profile to the new instance. Ambiguous matches are not combined, and another employee's or administrator's personal data is never inherited.
 
-Local commands flagged by the tool guard, including removal and moves, display an approval card. Approval permits the operation; rejection or cancellation leaves it unexecuted. Parallel commands require individual decisions. You can enable automatic approval for the current conversation. Pending approvals return when you revisit the page; restarting the client does not automatically replay interrupted commands.
+Administrators configure rules for server-hosted experts under **Admin → Security**. Employees approve desktop tasks on their own computers.
+
+Local commands flagged by the tool guard, including removal and moves, display an approval card. Each protected operation requires its own decision by default. You can allow specific tools or all tools for this conversation on this computer. A different computer or account starts with fresh approvals. Pending approvals return when you revisit the page.
 
 A temporary synchronization failure does not change completed local work into an execution failure. **Project settings** reports pending synchronization; the client retries when the connection returns, including reconciliation after signing in again. A conversation must finish its previous synchronization before starting another turn. Uploading receipts never repeats completed tool operations.
 
-Local commands have a default fifteen-minute execution timeout, with a per-command ceiling of one hour. Command output is visible while running. A model request times out after ten minutes without stream data. Transient timeouts, rate limits and connection failures before the first returned model chunk are retried up to three times; streams that have already started returning data are not automatically resent. Each turn applies the selected reasoning effort and Ask, Plan or Craft mode; Plan may write only plan files.
+In Craft mode, open the connector picker in the composer and select the company HTTP MCP connectors for this turn. Approval cards show the tool and its arguments. The company server checks the employee’s current access and calls the connector with server-held credentials. Revoking access prevents subsequent calls.
+
+Local commands default to fifteen minutes per call, with a ceiling of one hour. Output is visible while the command runs. If Wi-Fi or VPN drops while the app stays open, the client tries for up to ten minutes to resume the same model response from the last complete frame. The next local tool waits for its permission check. Completed operations retain their original results. If the desktop app exits, the service generating the response restarts, or the model provider fails mid-response, check the task history and project files before continuing. Each turn uses the selected reasoning effort and Ask, Plan or Craft mode. Plan may write only plan files.
 
 Model inference runs on company-configured services, and task execution requires a connection to the company server and model services. File names, excerpts needed to complete a task and tool results may be sent to those services; the whole project is not synchronized automatically. Images and files uploaded or forwarded through chat go to the company server; clients that support attachment import copy the selected attachments into the current local task folder before processing. The terminal and Python use the current OS account's permissions; choosing a folder does not restrict what other processes can access.
 
-Sign in to the same company account and open **Server chat history** in the desktop sidebar to view uploaded conversations. You can also add a local project folder and start a new conversation. Select **Continue conversation** to bring the history into a new conversation. If the original project is authorized on this computer and the expert is available, you can send messages in the original conversation. Continuation requires compatible server, desktop client, and runtime components.
+On first use, add a project folder from the sidebar to start a project. To open an existing conversation, expand its project folder and select the conversation name. If the folder is authorized on this computer and the expert is available, you can send messages in the original conversation. When moving to another computer, follow the steps below to restore the project and its synced conversations.
 
 ## Moving projects to another computer
 
@@ -93,7 +107,7 @@ After an assignment is removed, the server rejects subsequent model calls, inclu
 
 ## Permissions, configuration and software updates
 
-When an administrator changes an employee's role, permissions or policy, the affected employee is notified automatically. After saving model access or other feature settings, an administrator can also publish a configuration notice under **Admin → Application Settings**, on the **App Updates** tab. When **Company configuration update** appears, select **Update settings** after any task execution/preparation, tool approval, local message editing, attachment upload, unsent attachment or queued message, recording/transcription, or browser recording/playback has finished; you do not need to restart the client, and the signed-in state and saved drafts are kept.
+When an administrator changes an employee's role, permissions or policy, the affected employee is notified automatically. After saving model access or other feature settings, an administrator can also publish a configuration notice under **Admin → Application Settings**, on the **Client configuration** tab. When **Company configuration update** appears, select **Update settings** after any task execution/preparation, tool approval, local message editing, attachment upload, unsent attachment or queued message, recording/transcription, or browser recording/playback has finished; you do not need to restart the client, and the signed-in state and saved drafts are kept.
 
 Newly authorized menu entries are added to their default groups; entries you hid manually and your custom order are preserved. Revoked permissions are enforced by the server immediately and cannot be kept by choosing **Later**.
 
@@ -104,7 +118,7 @@ Newly authorized menu entries are added to their default groups; entries you hid
 - The enterprise client supports single-expert local tasks. Manually forwarding a result to another expert is supported; automatic multi-expert team collaboration is not.
 - You can import images and files already uploaded by the current expert before a task starts, and forward attachments from company messages; the client must include attachment import, and arbitrary external links cannot be imported directly. **Insert** during a running task currently supports text only, not attachments.
 - Administrators configure and authorize knowledge bases; a local task can search the selected company knowledge base, and retrieval runs on the company server.
-- The local runtime does not load external connectors or ACP coding tools. Connectors, browser, terminal and ACP capabilities retained on the server are also subject to permissions and Docker isolation policy; they are not local capabilities of the employee computer. Scheduled tasks and external IM channels are server-side entry points as well.
+- The browser provides management, colleague messaging and notifications. Employees chat with their personal experts in the desktop app. Administrators can separately enable server-hosted experts in built-in company groups. Desktop tasks can use company HTTP MCP connectors selected for the turn.
 - Group experts must be enabled by an administrator. Automatic history reading and whole-group summaries are not supported.
 - Installation, signing, notarization and real-hardware validation status differ by platform; see the release notes for the corresponding build.
 - A completed write or image generation must not be blindly repeated after a disconnect. When a result is unknown, check the original task, files and recovery state first.

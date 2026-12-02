@@ -16,21 +16,28 @@ _module = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_module)
 
 
-@pytest.mark.parametrize("roles", [False, True])
-@pytest.mark.parametrize("fail", ["none", "dump", "manifest"])
+@pytest.mark.parametrize(
+    ("roles", "fail"),
+    [(roles, fail) for roles in (False, True) for fail in ("none", "dump", "manifest")]
+    + [(True, "renewed")],
+)
 def test_backup_resumes_services_and_marks_failures(tmp_path, monkeypatch, fail, roles):
     data = tmp_path / "data"
-    for name in ("app", "media", "secrets"):
+    for name in ("app", "media", "secrets", "postgres"):
         (data / name).mkdir(parents=True)
         (data / name / "sample").write_text(name)
+    for component in ("app", "media", "postgres"):
+        (data / component / "enterprise-installation-id").write_text("fixture-instance")
     env = tmp_path / "deployment.env"
     env.write_text("private fixture")
     output = tmp_path / "backup"
     calls = []
+    lease_released = False
     config = {
         "services": {
             "worker" if roles else "octop": {
                 "image": "fixture:source",
+                "environment": {"OCTOP_INSTALLATION_ID": "fixture-instance"},
                 "volumes": [{"source": str(data / "app"), "target": "/data/.octop"}],
             }
         }
@@ -41,6 +48,8 @@ def test_backup_resumes_services_and_marks_failures(tmp_path, monkeypatch, fail,
             return "bind-mounted-sandbox\n"
         if "config" in args:
             return json.dumps(config).encode()
+        if "psql" in args:
+            return "fixture-instance\n"
         if "nodes" in args:
             return json.dumps(
                 [{"node_id": "worker", "incarnation": "boot", "role": "worker", "state": "ready"}]
@@ -48,7 +57,13 @@ def test_backup_resumes_services_and_marks_failures(tmp_path, monkeypatch, fail,
         return "edge\nweb1\nweb2\nworker\ncommunication\n" if roles else "octop\ncommunication\n"
 
     def run(args, **kwargs):
+        nonlocal lease_released
         calls.append(args)
+        if "psql" in args and "pg_sleep" in args[-1]:
+            assert any("stop" in call for call in calls)
+            lease_released = fail != "renewed"
+        if "confirm-stop" in args and not lease_released:
+            raise subprocess.CalledProcessError(1, args, stderr="executor_lease_still_active")
         if "pg_dump" in args:
             if fail == "dump" and args[-1] == "octop_im":
                 raise subprocess.CalledProcessError(1, args)
@@ -67,15 +82,18 @@ def test_backup_resumes_services_and_marks_failures(tmp_path, monkeypatch, fail,
         monkeypatch.setattr(Path, "write_text", fail_manifest)
     if fail != "none":
         with pytest.raises((subprocess.CalledProcessError, OSError)):
-            _module.backup(env, output, [], True, roles=roles)
+            _module.backup(env, output, roles=roles)
     else:
-        _module.backup(env, output, [], True, roles=roles)
+        _module.backup(env, output, roles=roles)
     if roles:
         assert not any("start" in call for call in calls)
-        assert ["docker", "stop", "bind-mounted-sandbox"] in calls
+        assert ["docker", "stop", "bind-mounted-sandbox"] not in calls
         proof = next(i for i, call in enumerate(calls) if "confirm-stop" in call)
-        dump = next(i for i, call in enumerate(calls) if "pg_dump" in call)
-        assert proof < dump
+        if fail == "renewed":
+            assert not any("pg_dump" in call for call in calls)
+        else:
+            dump = next(i for i, call in enumerate(calls) if "pg_dump" in call)
+            assert proof < dump
     else:
         assert calls[-1][-3:] == ["start", "octop", "communication"]
     if fail == "manifest":
@@ -91,6 +109,19 @@ def test_backup_resumes_services_and_marks_failures(tmp_path, monkeypatch, fail,
         } | ({"resource-profile.env"} if roles else set())
 
 
-def test_backup_refuses_unknown_volume_inventory(tmp_path):
-    with pytest.raises(SystemExit, match="List every sandbox"):
-        _module.backup(tmp_path / "env", tmp_path / "out", [], False)
+def test_backup_refuses_mixed_installations(tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "enterprise-installation-id").write_text("older-installation")
+    config = {
+        "services": {
+            "octop": {
+                "environment": {"OCTOP_INSTALLATION_ID": "new-installation"},
+                "volumes": [{"target": "/data/.octop", "source": str(app)}],
+            }
+        }
+    }
+    monkeypatch.setattr(_module.subprocess, "check_output", lambda *a, **kw: json.dumps(config))
+    with pytest.raises(SystemExit, match="Installation mismatch"):
+        _module.backup(tmp_path / "env", tmp_path / "out")
+    assert not (tmp_path / "out").exists()

@@ -112,12 +112,12 @@ export default function ComposerProjectPicker({
           overflowY: "auto",
         },
       }}
-      disabled={projects.busy || !state}
+      disabled={projects.busy}
     >
       <button
         type="button"
         className={styles.picker}
-        disabled={projects.busy || !state}
+        disabled={projects.busy}
         aria-label={`项目文件夹：${label}`}
         title={project?.path || label}
       >

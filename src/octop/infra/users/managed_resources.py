@@ -24,7 +24,6 @@ DEFINITION_FIELDS = (
     "icon_name",
     "icon_url",
     "template_name",
-    "persona_mbti",
     "color",
     "welcome_message",
 )

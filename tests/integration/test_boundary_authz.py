@@ -121,9 +121,3 @@ async def test_non_admin_cross_user_cron_list_forbidden(env: Any) -> None:
     c, _srv, _admin_auth, _, bob_auth, ctx = env
     r = await c.get(f"/api/agents/{ctx['alice_agent_id']}/cron", headers=bob_auth)
     assert r.status_code == 403
-
-
-async def test_non_admin_cross_user_channels_list_forbidden(env: Any) -> None:
-    c, _srv, _admin_auth, _, bob_auth, ctx = env
-    r = await c.get(f"/api/agents/{ctx['alice_agent_id']}/channels", headers=bob_auth)
-    assert r.status_code == 403

@@ -3,8 +3,15 @@ package main
 import "sync"
 
 type sleepGuard struct {
-	mu     sync.Mutex
-	stopFn func()
+	mu      sync.Mutex
+	stopFn  func()
+	startFn func() (func(), error)
+}
+
+func (g *sleepGuard) active() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stopFn != nil
 }
 
 func (g *sleepGuard) set(enabled bool) error {
@@ -15,7 +22,11 @@ func (g *sleepGuard) set(enabled bool) error {
 		if g.stopFn != nil {
 			return nil
 		}
-		stop, err := startSleepInhibitor()
+		starter := g.startFn
+		if starter == nil {
+			starter = startSleepInhibitor
+		}
+		stop, err := starter()
 		if err != nil {
 			return err
 		}

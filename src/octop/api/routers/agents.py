@@ -33,6 +33,7 @@ from octop.infra.agents.settings.runtime_limits import (
     AGENT_RUNTIME_CONFIG_KEYS,
     agent_runtime_values,
 )
+from octop.infra.backend.isolation import isolated_config, isolation_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.permissions import user_has_permission
 
@@ -44,7 +45,6 @@ router = APIRouter()
 class AgentCreateBody(AgentRuntimeFields):
     name: str
     description: str | None = None
-    persona_mbti: str | None = None
     default_model: str | None = None
     system_prompt: str | None = None
     config: dict[str, Any] = {}
@@ -63,7 +63,6 @@ class AgentCreateBody(AgentRuntimeFields):
 class AgentPatchBody(AgentRuntimeFields):
     name: str | None = None
     description: str | None = None
-    persona_mbti: str | None = None
     default_model: str | None = None
     system_prompt: str | None = None
     config: dict[str, Any] | None = None
@@ -146,11 +145,10 @@ def _row_dict(
     server: Any | None = None,
 ) -> dict[str, Any]:
     cfg = parse_config_json(row.config_json)
-    from octop.infra.backend.isolation import isolated_config, isolation_enabled
-
-    if isolation_enabled():
-        cfg = isolated_config(cfg)
-        cfg["backend"] = {"type": "docker"}
+    isolated = isolation_enabled(getattr(server, "config", None))
+    if isolated:
+        cfg = isolated_config(cfg, config=getattr(server, "config", None))
+        cfg["backend"] = {"type": "pg_workspace"}
     public_cfg = {
         key: value
         for key, value in strip_profile_config(cfg).items()
@@ -209,9 +207,9 @@ def _row_dict(
             payload["member_ids"] = []
     if bootstrap_pending is not None:
         payload["bootstrap_pending"] = bootstrap_pending
-    payload["isolated"] = isolation_enabled()
+    payload["isolated"] = isolated
     payload["requires_private_instance"] = (
-        isolation_enabled() and payload["is_shared"] and not payload["is_owner"]
+        isolated and payload["is_shared"] and not payload["is_owner"]
     )
     services = getattr(server, "services", None)
     assignments = getattr(services, "expert_assignment_repo", None)
@@ -241,20 +239,21 @@ def _row_dict(
                     managed=False,
                     can_edit=False,
                     requires_private_instance=False,
-                    state="running",
+                    state="ready" if isolated else "running",
                     last_error=None,
                 )
     return payload
 
 
-def _assigned_source_dict(row: Any) -> dict[str, Any]:
+def _assigned_source_dict(row: Any, *, isolated: bool) -> dict[str, Any]:
     """A picker entry contains no source owner's prompt, config or filesystem paths."""
     return {
         "id": row.id,
         "agent_id": row.agent_id,
         "name": row.name,
         "description": row.description,
-        "state": row.last_state or "running",
+        "state": "ready" if isolated else (row.last_state or "running"),
+        "isolated": isolated,
         "icon": row.icon,
         "icon_name": row.icon_name,
         "icon_url": None,
@@ -320,6 +319,7 @@ def _list_agents(
 
     access = ExpertAccess(server.services)
     if access.assigned_only(user.id):
+        isolated = isolation_enabled(getattr(server, "config", None))
         if scope != "mine":
             raise OctopError(ErrorCode.FORBIDDEN, "assigned experts only")
         state = access.repo.state(user.id)
@@ -335,7 +335,7 @@ def _list_agents(
             else:
                 source = registry.get_row(source_id)
                 if source is not None:
-                    payloads.append(_assigned_source_dict(source))
+                    payloads.append(_assigned_source_dict(source, isolated=isolated))
         # Assignment changes revoke execution, not ownership of past chats.
         visible = {payload["agent_id"] for payload in payloads}
         for old in server.services.agent_repo.list_by_user(user.id):
@@ -350,7 +350,7 @@ def _list_agents(
                     "managed": False,
                     "can_edit": False,
                     "requires_private_instance": False,
-                    "state": "running",
+                    "state": "ready" if isolated else "running",
                     "last_error": None,
                 }
             )
@@ -467,7 +467,6 @@ async def create_agent(
         name=body.name,
         user_id=user.id,
         description=body.description,
-        persona_mbti=body.persona_mbti,
         default_model=body.default_model,
         system_prompt=body.system_prompt,
         config=body.config,
@@ -483,7 +482,7 @@ async def create_agent(
         knowledge_base_ids=knowledge_ids,
         mcp_servers=mcp_servers,
     )
-    row = await server.app_runtime.agent_registry.create(spec)
+    row = await server.app_runtime.agent_registry.create(spec, actor=user.username)
     return _row_dict(
         row,
         viewer_user_id=user.id,
@@ -519,7 +518,7 @@ async def get_agent(
     row = server.app_runtime.agent_registry.get_row(agent_id)
     if row is None:
         raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
-    assert_agent_access_row(row, user)
+    assert_agent_access_row(row, user, getattr(server, "config", None))
     payload = _row_dict(
         row,
         viewer_user_id=user.id,
@@ -616,7 +615,7 @@ async def delete_agent(
     if row is None:
         raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
     _assert_agent_owner(row, user)
-    await server.app_runtime.agent_registry.delete(agent_id)
+    await server.app_runtime.agent_registry.delete(agent_id, actor=user.username)
 
 
 @router.post("/{agent_id}/avatar", status_code=201, summary="Upload expert avatar")
@@ -732,6 +731,9 @@ async def reload_agent(
     if row is None:
         raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
     _assert_agent_owner(row, user)
+    from octop.infra.backend.isolation import require_personal_server_execution
+
+    require_personal_server_execution(getattr(server, "config", None))
     await server.app_runtime.agent_registry.reload(agent_id)
 
 
@@ -747,12 +749,11 @@ async def agent_status(
     if row is None:
         raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"agent {agent_id!r} not found")
     _assert_agent_owner(row, user)
-    channels = server.app_runtime.gateway.list_channels(agent_id)
     cron_jobs = server.app_runtime.cron_manager.list_by_agent(agent_id)
     return {
         "state": row.last_state or "unknown",
         "last_error": row.last_error,
-        "channels": [{"id": c.channel_id, "kind": c.kind, "name": c.name} for c in channels],
+        "channels": [],
         "cron_jobs": [
             {"id": j.cron_id, "prompt": j.prompt, "trigger": j.trigger} for j in cron_jobs
         ],

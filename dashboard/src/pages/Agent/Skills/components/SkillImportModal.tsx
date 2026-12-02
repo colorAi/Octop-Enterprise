@@ -4,10 +4,17 @@ import { Upload as UploadIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import styles from "../index.module.less";
 import { parseSkillZip, type ParsedZipSkill } from "./parseSkillZip";
+import { useCurrentUser } from "../../../../hooks/useCurrentUser";
 
-const DEFAULT_SKILL_URL_PREFIXES = [
+const PUBLIC_SKILL_URL_PREFIXES = [
   "https://skills.sh/",
   "https://clawhub.ai/",
+  "https://skillsmp.com/",
+  "https://github.com/",
+] as const;
+
+const ENTERPRISE_SKILL_URL_PREFIXES = [
+  "https://skills.sh/",
   "https://skillsmp.com/",
   "https://github.com/",
 ] as const;
@@ -49,9 +56,15 @@ export function SkillImportModal({
   onClose,
   onImportUrl,
   onImportZip,
-  urlPrefixes = DEFAULT_SKILL_URL_PREFIXES,
+  urlPrefixes,
 }: SkillImportModalProps) {
   const { t } = useTranslation();
+  const user = useCurrentUser();
+  const effectiveUrlPrefixes =
+    urlPrefixes ??
+    (user?.public_skillhub_enabled
+      ? PUBLIC_SKILL_URL_PREFIXES
+      : ENTERPRISE_SKILL_URL_PREFIXES);
   const [mode, setMode] = useState<"url" | "zip">("url");
   const [importUrl, setImportUrl] = useState("");
   const [importUrlError, setImportUrlError] = useState("");
@@ -100,7 +113,9 @@ export function SkillImportModal({
       setImportUrlError(t("skills.invalidSkillUrlSource"));
       return;
     }
-    const ok = urlPrefixes.some((prefix) => trimmed.startsWith(prefix));
+    const ok = effectiveUrlPrefixes.some((prefix) =>
+      trimmed.startsWith(prefix),
+    );
     setImportUrlError(ok ? "" : t("skills.invalidSkillUrlSource"));
   };
 
@@ -217,7 +232,7 @@ export function SkillImportModal({
               {t("skills.supportedSkillUrlSources")}
             </p>
             <div className={styles.importHintSources}>
-              {urlPrefixes.map((prefix) => (
+              {effectiveUrlPrefixes.map((prefix) => (
                 <code key={prefix} className={styles.importHintCode}>
                   {prefix}
                 </code>

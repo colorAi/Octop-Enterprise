@@ -12,9 +12,7 @@ if [[ -f "${HOME}/.nvm/nvm.sh" ]]; then
 fi
 
 rm -rf src/octop/dashboard
-rm -rf desktop/portable/runtimes desktop/portable/wheels \
-  desktop/portable/.cache desktop/portable/release
-rm -f desktop/portable/requirements-*.txt desktop/portable/overrides-*.txt
+make -f desktop/portable/Makefile clean
 
 make build-frontend
 make -f desktop/portable/Makefile green

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from contextlib import closing
 from pathlib import Path
 
 import click
@@ -77,21 +76,55 @@ def drain(node: str, incarnation: str) -> None:
 @execution.command("confirm-stop")
 @click.option("--node", required=True)
 @click.option("--incarnation", required=True)
-def confirm_stop(node: str, incarnation: str) -> None:
-    """检查 Docker 中执行者及所有沙箱确已停止，再记录证明。"""
-    from docker.client import DockerClient
+@click.option(
+    "--reason",
+    default="operator_confirmed_after_stop",
+    show_default=True,
+    help="记录停止核验说明（无 docker.sock 租约过期模式）。",
+)
+@click.option(
+    "--inspect-json",
+    "inspect_json_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    hidden=True,
+    help="仅用于数据库已记录具体容器启动身份的节点。",
+)
+def confirm_stop(
+    node: str,
+    incarnation: str,
+    reason: str,
+    inspect_json_path: Path | None,
+) -> None:
+    """核对 Worker 的完整启动代次及租约，记录停止证明。"""
+    from octop.infra.execution.stop_verifier import confirm_worker_stopped
 
-    from octop.infra.execution.stop_verifier import confirm_container_stopped
+    inspect_payload = None
+    if inspect_json_path is not None:
+        if inspect_json_path.stat().st_size > 1024 * 1024:
+            raise click.ClickException("inspect JSON 文件过大。")
+        loaded = json.loads(inspect_json_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            if len(loaded) != 1 or not isinstance(loaded[0], dict):
+                raise click.ClickException("inspect JSON 必须仅包含单个容器对象。")
+            inspect_payload = loaded[0]
+        elif isinstance(loaded, dict):
+            inspect_payload = loaded
+        else:
+            raise click.ClickException("无效的 inspect JSON 格式。")
 
-    with (
-        open_cli_services(migrate=False) as services,
-        closing(DockerClient.from_env(timeout=5)) as client,
-    ):
+    with open_cli_services(migrate=False) as services:
         try:
-            confirm_container_stopped(services.execution_repo, client, node, incarnation)
+            confirm_worker_stopped(
+                services.execution_repo,
+                node,
+                incarnation,
+                reason=reason,
+                inspect_payload=inspect_payload,
+            )
         except Exception as exc:
             raise click.ClickException(
-                "停止证明未通过；保留原归属，请核对容器身份及所有沙箱状态。"
+                f"停止证明未通过（{exc}）；请先停止对应 Worker 并等待租约释放后再核验。"
             ) from exc
     click.echo("已记录停止证明；未知任务仍须逐项核对。")
 

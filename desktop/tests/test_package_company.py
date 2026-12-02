@@ -40,27 +40,30 @@ class CompanyPackageTest(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
-    def payload(self, root: Path) -> Path:
-        source = root / "darwin-arm64"
+    def payload(self, root: Path, arch: str = "arm64") -> Path:
+        source = root / f"darwin-{arch}"
         names = [
             "launch.py",
             "runtime/bin/python3",
             "packages/octop/company_runtime.py",
-            "packages/octop_harness/__init__.py",
+            "packages/octop/engine/__init__.py",
+            "packages/octop/engine/rules/dangerous_shell_commands.yaml",
             "tools/ffmpeg",
             "tools/ffprobe",
-            "packages/octop_harness-1.0.3.dist-info/METADATA",
         ]
         names += [f"packages/{m}/__init__.py" for m in module.RUNTIME_MODULES]
+        arch_magic = 0x100000C if arch == "arm64" else 0x1000007
         for name in names:
             item = source / name
             item.parent.mkdir(parents=True, exist_ok=True)
             if name in ("runtime/bin/python3", "tools/ffmpeg", "tools/ffprobe"):
                 item.write_bytes(
-                    b"\xcf\xfa\xed\xfe" + (0x100000C).to_bytes(4, "little") + b"\0" * 56
+                    b"\xcf\xfa\xed\xfe" + arch_magic.to_bytes(4, "little") + b"\0" * 56
                 )
-            elif name.endswith("METADATA"):
-                item.write_text("Version: 1.0.3\n")
+            elif name == "packages/octop/engine/__init__.py":
+                item.write_text('ENGINE_VERSION = "1.1.0"\n')
+            elif name == "packages/octop/engine/rules/dangerous_shell_commands.yaml":
+                item.write_text("rules: []\n")
             else:
                 item.write_text("company-runtime")
         app_metadata = source / "packages/octop-1.0.0.dist-info/METADATA"
@@ -74,9 +77,9 @@ class CompanyPackageTest(unittest.TestCase):
             json.dumps(
                 {
                     "platform": "darwin",
-                    "arch": "arm64",
+                    "arch": arch,
                     "protocol_version": 1,
-                    "harness_version": "1.0.3",
+                    "engine_version": "1.1.0",
                     "octop_version": "1.0.0",
                     "smoke_test_passed": True,
                     "file_hashes": {
@@ -99,6 +102,7 @@ class CompanyPackageTest(unittest.TestCase):
                 )
                 self.assertEqual(manifest["arch"], "arm64")
                 self.assertEqual(manifest["octop_version"], "1.0.0")
+                self.assertEqual(manifest["engine_version"], "1.1.0")
                 self.assertEqual(manifest["device_protocol_version"], 2)
                 for name, digest in manifest["files"].items():
                     self.assertEqual(
@@ -149,6 +153,21 @@ class CompanyPackageTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from"):
                 module.package_runtime(source, root / "bad.zip", "darwin", "arm64")
 
+    def test_guard_rules_yaml_missing_or_modified_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self.payload(root)
+            yaml_path = source / "packages/octop/engine/rules/dangerous_shell_commands.yaml"
+            yaml_path.write_text("rules:\n  - id: tampered\n")
+            with self.assertRaisesRegex(ValueError, "differs from"):
+                module.package_runtime(source, root / "bad.zip", "darwin", "arm64")
+            yaml_path.unlink()
+            self.release["python_source_sha256"] = module.python_source_digest(
+                source / "packages/octop"
+            )
+            with self.assertRaisesRegex(ValueError, "Missing offline runtime dependency"):
+                module.package_runtime(source, root / "bad2.zip", "darwin", "arm64")
+
     def test_unverified_payload_is_marked_unverified(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -170,6 +189,49 @@ class CompanyPackageTest(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "version must match"):
                 module.package_runtime(source, root / "bad.zip", "darwin", "arm64")
+
+    def test_single_arch_dmg_excludes_other_arch_payload(self):
+        import plistlib
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = root / "stage"
+            build = root / "build"
+            output = root / "out"
+            (build / "darwin").mkdir(parents=True)
+            (build / "darwin/Info.plist").write_bytes(plistlib.dumps({"CFBundleName": "Octop"}))
+            (build / "darwin/icons.icns").write_bytes(b"icns")
+            stage.mkdir()
+            output.mkdir()
+            (stage / "Octop-arm64").write_bytes(b"arm64-bin")
+            (stage / "Octop-amd64").write_bytes(b"amd64-bin")
+            p_arm = stage / "Octop-darwin-arm64.zip"
+            p_amd = stage / "Octop-darwin-amd64.zip"
+            p_arm.write_bytes(b"arm64-zip")
+            p_amd.write_bytes(b"amd64-zip")
+            commands = []
+
+            def fake_run(*args, cwd=None, env=None):
+                commands.append([str(a) for a in args])
+
+            with patch.object(module, "run", side_effect=fake_run):
+                dmg = module.build_macos_dmg(
+                    stage=stage,
+                    source=stage,
+                    build=build,
+                    output=output,
+                    version="1.1.0b1",
+                    arches=("arm64",),
+                    dmg_label="arm64",
+                    payloads={("darwin", "arm64"): p_arm, ("darwin", "amd64"): p_amd},
+                    legacy_shell_only=False,
+                    sign_identity=None,
+                )
+            self.assertEqual(dmg.name, "Octop-company-macos-arm64-1.1.0b1.dmg")
+            res = stage / "dmg-arm64/Octop.app/Contents/Resources"
+            self.assertTrue((res / "Octop-darwin-arm64.zip").is_file())
+            self.assertFalse((res / "Octop-darwin-amd64.zip").exists())
+            self.assertFalse(any("lipo" in cmd[0] for cmd in commands))
 
 
 if __name__ == "__main__":

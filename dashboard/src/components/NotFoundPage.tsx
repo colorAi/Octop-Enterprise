@@ -14,8 +14,8 @@ export default function NotFoundPage() {
         <OctopEmptyMascot size={140} className={styles.mascot} />
         <h1 className={styles.title}>{t("common.notFound")}</h1>
         <p className={styles.hint}>{t("common.notFoundHint")}</p>
-        <Button type="primary" onClick={() => navigate("/chat")}>
-          {t("common.backToChat")}
+        <Button type="primary" onClick={() => navigate("/")}>
+          {t("errors.backHome")}
         </Button>
       </div>
     </div>

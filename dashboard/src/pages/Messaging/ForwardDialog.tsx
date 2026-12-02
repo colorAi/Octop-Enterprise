@@ -114,13 +114,12 @@ export default function ForwardDialog({
           kind: "conversation" as const,
           label: conversationName(row, state, t),
         })),
-      ...agents
+      ...(isCompanyDesktop() ? agents : [])
         .filter(
           (agent) =>
-            agent.state === "running" &&
+            (agent.state === "running" || agent.state === "ready") &&
             agent.is_owner !== false &&
-            !agent.bridge_disconnected &&
-            (!isCompanyDesktop() || (!agent.bridge && agent.kind !== "team")),
+            agent.kind !== "team",
         )
         .map((agent) => ({
           value: `agent:${agent.agent_id}`,
@@ -227,8 +226,9 @@ export default function ForwardDialog({
           onOpenChange={setTargetsOpen}
           onSelect={() => setTargetsOpen(false)}
           disabled={busy}
-          options={(["contact", "conversation", "agent"] as const).map(
-            (kind) => ({
+          options={(["contact", "conversation", "agent"] as const)
+            .filter((kind) => kind !== "agent" || isCompanyDesktop())
+            .map((kind) => ({
               label: t(`communication.forwardKinds.${kind}`),
               options: targets.filter(
                 (target) =>
@@ -237,8 +237,7 @@ export default function ForwardDialog({
                     (result) => result.target.value === target.value,
                   ),
               ),
-            }),
-          )}
+            }))}
         />
         <div>
           <label htmlFor="forward-note">{t("communication.forwardNote")}</label>

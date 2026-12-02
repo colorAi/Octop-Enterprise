@@ -1,18 +1,14 @@
 import type { ReactNode } from "react";
 import {
-  Monitor,
   Bot,
   Building2,
   Timer,
   SlidersHorizontal,
-  Waypoints,
   Link2,
   Database,
   Cpu,
   Users as UsersIcon,
   Activity,
-  Share2,
-  Cloudy,
   Sparkles,
   Puzzle,
   Package,
@@ -60,14 +56,10 @@ export const SIDEBAR_NAV_KEYS = [
   "token-usage",
   "personalization",
   "local-workspace",
-  "channels",
   "connectors",
   "skill-packages",
   "knowledge-bases",
-  "bridge",
   "workbench",
-  "remote-desktop",
-  "acp",
   "admin-users",
   "models",
   "admin-storage",
@@ -115,14 +107,10 @@ export function navSectionLabel(
 export const SIDEBAR_GROUPED_NAV_KEYS = [
   "personalization",
   "local-workspace",
-  "channels",
   "connectors",
   "skill-packages",
   "knowledge-bases",
-  "bridge",
   "workbench",
-  "remote-desktop",
-  "acp",
   "admin-users",
   "models",
   "admin-storage",
@@ -141,7 +129,6 @@ export function isGroupedNavKey(key: string): boolean {
 export function buildNavSections(
   user: OctopUser | null,
   opts?: {
-    mobileEnabled?: boolean;
     unread?: number;
     companyName?: string;
     desktopAvailable?: boolean;
@@ -158,12 +145,13 @@ export function buildNavSections(
       unread: navAllowed(user, "messages") ? opts?.unread : undefined,
     });
   }
-  topItems.push({
-    key: "chat",
-    path: "/chat",
-    icon: <Bot size={iconSize} strokeWidth={iconStroke} />,
-    labelKey: "nav.chat",
-  });
+  if (opts?.desktopAvailable)
+    topItems.push({
+      key: "chat",
+      path: "/chat",
+      icon: <Bot size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.chat",
+    });
   if (navAllowed(user, "experts")) {
     topItems.push({
       key: "experts",
@@ -190,10 +178,14 @@ export function buildNavSections(
   }
   const sections: NavSection[] = [{ items: topItems }];
 
+  const canManagePersonalization =
+    user?.role === "admin" || userCan(user, "experts");
   const settingsItems: NavItem[] = [
     {
       key: "personalization",
-      path: "/personalization/skills",
+      path: canManagePersonalization
+        ? "/personalization/skills"
+        : "/personalization/memory",
       icon: <Sparkles size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.personalization",
     },
@@ -204,14 +196,6 @@ export function buildNavSections(
       path: "/settings/workspace",
       icon: <HardDrive size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "devices.workspaceTitle",
-    });
-  }
-  if (navAllowed(user, "channels")) {
-    settingsItems.push({
-      key: "channels",
-      path: "/personalization/channels",
-      icon: <Waypoints size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.channels",
     });
   }
   if (navAllowed(user, "connectors")) {
@@ -238,14 +222,6 @@ export function buildNavSections(
       labelKey: "nav.knowledgeBases",
     });
   }
-  // User-scoped remote Octop links — always available (like personalization).
-  settingsItems.push({
-    key: "bridge",
-    path: "/bridge",
-    icon: <Cloudy size={iconSize} strokeWidth={iconStroke} />,
-    labelKey: "nav.bridge",
-    badge: "Beta",
-  });
   if (settingsItems.length > 0) {
     sections.push({
       id: "settings",
@@ -263,27 +239,7 @@ export function buildNavSections(
       labelKey: "nav.workbench",
     });
   }
-  // Server desktop + phone share one nav entry; phone tab also needs host capability.
-  if (
-    userCan(user, "desktop") ||
-    (opts?.mobileEnabled && userCan(user, "mobile"))
-  ) {
-    controlItems.push({
-      key: "remote-desktop",
-      path: "/remote-desktop",
-      icon: <Monitor size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.remoteDesktop",
-    });
-  }
-  // ACP: no module key this round — admin role only.
-  if (navAllowed(user, "acp")) {
-    controlItems.push({
-      key: "acp",
-      path: "/acp",
-      icon: <Share2 size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.acp",
-    });
-  }
+
   if (controlItems.length > 0) {
     sections.push({
       id: "control",

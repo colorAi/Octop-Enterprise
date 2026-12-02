@@ -868,7 +868,7 @@ def test_stamp_team_host_runtime_forces_async(processor_env: dict) -> None:
     processor._agent_manager.strip_team_host_runtime_tools = MagicMock()
     request: dict[str, object] = {
         "configurable": {"session_key": "sk", "mcp_use_default": True},
-        "mcp_servers": ["tencent-news__1"],
+        "mcp_servers": ["weknora__1"],
         "mcp_use_default": True,
     }
     processor.teams.stamp_host_runtime(request, "host")

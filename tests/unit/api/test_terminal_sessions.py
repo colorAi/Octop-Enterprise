@@ -214,11 +214,11 @@ def _sent_messages(ws: _FakeWS) -> list[dict[str, object]]:
     return [json.loads(t) for t in ws.sent]
 
 
-def _patch_user(monkeypatch, user_id: int = 1) -> None:
+def _patch_user(monkeypatch, user_id: int = 1, *, is_admin: bool = True) -> None:
     monkeypatch.setattr(
         terminal,
         "resolve_user_from_token",
-        lambda _s, _t: SimpleNamespace(id=user_id, is_admin=False, permissions=["terminal"]),
+        lambda _s, _t: SimpleNamespace(id=user_id, is_admin=is_admin, permissions=["terminal"]),
     )
 
 
@@ -256,6 +256,15 @@ async def test_ws_bad_token_closes_4001(monkeypatch) -> None:
     assert ws.close_code == 4001
 
 
+async def test_ws_retired_terminal_grant_does_not_authorize_an_employee(monkeypatch) -> None:
+    server, get_row = _make_server()
+    _patch_user(monkeypatch, is_admin=False)
+    ws = _FakeWS(server)
+    await terminal.terminal_ws(ws, agent_id="a1", token="ok", cols=80, rows=24)
+    assert ws.close_code == 4003
+    get_row.assert_not_called()
+
+
 async def test_ws_agent_not_found_closes_4404(monkeypatch) -> None:
     server, _ = _make_server(has_agent=False)
     _patch_user(monkeypatch)
@@ -267,7 +276,7 @@ async def test_ws_agent_not_found_closes_4404(monkeypatch) -> None:
 async def test_ws_unsupported_platform_closes_4003(monkeypatch) -> None:
     server, _ = _make_server()
     _patch_user(monkeypatch)
-    monkeypatch.setattr(terminal, "terminal_supported", lambda: (False, "nope"))
+    monkeypatch.setattr(terminal, "terminal_supported", lambda *_a, **_k: (False, "nope"))
     ws = _FakeWS(server)
     await terminal.terminal_ws(ws, agent_id="a1", token="ok", cols=80, rows=24)
     assert ws.close_code == 4003
@@ -434,6 +443,7 @@ async def test_ws_input_frame_writes_to_pty_fd(monkeypatch) -> None:
     server, _ = _make_server()
     _patch_user(monkeypatch)
     r, w = os.pipe()  # master_fd = write end; read the input back from r.
+    os.set_blocking(r, False)
     spawned: list[terminal._PtySession] = []
 
     def fake_spawn(sid, agent_id, user_id, workspace_dir, cols, rows, persistent):
@@ -447,11 +457,13 @@ async def test_ws_input_frame_writes_to_pty_fd(monkeypatch) -> None:
 
     frame = json.dumps({"type": "input", "data": "echo hi\n"})
     ws = _FakeWS(server, received=(frame,))
-    await terminal.terminal_ws(ws, agent_id="a1", token="ok", session_id="i1", cols=80, rows=24)
-    # The input frame was forwarded to the PTY master fd.
-    assert os.read(r, 1024) == b"echo hi\n"
-    os.close(r)
-    # w is closed by the per-test teardown via session.master_fd.
+    try:
+        await terminal.terminal_ws(ws, agent_id="a1", token="ok", session_id="i1", cols=80, rows=24)
+        assert os.read(r, 1024) == b"echo hi\n"
+    finally:
+        os.close(r)
+        if not spawned:  # A created session owns the write end.
+            os.close(w)
 
 
 @posix_only

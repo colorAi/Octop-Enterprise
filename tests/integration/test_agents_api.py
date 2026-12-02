@@ -4,10 +4,27 @@ from __future__ import annotations
 
 import pytest
 
+from tests.support.auth import create_agent, create_user
+
 
 @pytest.fixture
 async def env(env_with_provider):
     yield env_with_provider
+
+
+async def test_manual_agent_lifecycle_records_each_administrator(env):
+    client, server, first = env
+    other = await create_user(client, first, username="second_admin", role="admin")
+    agent_id = await create_agent(client, first)
+    deleted = await client.delete(f"/api/agents/{agent_id}", headers=other)
+    assert deleted.status_code == 204, deleted.text
+    actors = {
+        row.action: row.actor
+        for row in server.services.audit_repo.query(limit=100)
+        if row.target == agent_id
+    }
+    assert actors["agent.create"] == "admin"
+    assert actors["agent.delete"] == "second_admin"
 
 
 async def test_create_and_list(env):

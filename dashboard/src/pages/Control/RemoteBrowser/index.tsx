@@ -43,8 +43,8 @@ import StreamEdgeControls from "../../../components/StreamEdgeControls/StreamEdg
 import StreamSetupGuide from "../../../components/StreamSetupGuide/StreamSetupGuide";
 import { OctopEmptyMascot } from "../../../components/EmptyState";
 import PageShell from "../../../layouts/PageShell";
-import PeerOnlyRemoteAlert from "../../../components/PeerOnlyRemoteAlert";
 import BrowserAiPanel from "../../../components/BrowserAiPanel";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
 import SkillRecordGuideModal from "../../../components/SkillRecordGuideModal";
 import BrowserViewer, {
   type BrowserViewerHandle,
@@ -293,6 +293,7 @@ export default function RemoteBrowserPage({
   isVisible = true,
 }: RemoteBrowserPageProps) {
   const { t } = useTranslation();
+  const personalChatAvailable = isCompanyDesktop();
   const { modal, message: antMessage } = App.useApp();
   const isMobile = useIsMobile();
   const currentUser = useCurrentUser();
@@ -1355,12 +1356,6 @@ export default function RemoteBrowserPage({
       </Drawer>
 
       <div className={styles.pageBody}>
-        {!embedded ? (
-          <PeerOnlyRemoteAlert
-            hintKey="peerOnlyBrowser"
-            style={{ marginBottom: 0 }}
-          />
-        ) : null}
         <div
           className={`${styles.mainRow} ${
             isMobile ? styles.mainRowMobile : ""
@@ -1392,38 +1387,42 @@ export default function RemoteBrowserPage({
                   onToggleBookmark={toggle}
                   addressBarExtra={
                     <>
-                      <Button
-                        size="small"
-                        type={isAiPanelOpen ? "primary" : "default"}
-                        icon={<Bot size={14} />}
-                        onClick={handleAiPanelToggle}
-                        aria-label={t("remoteBrowser.ai.title", "AI 助手")}
-                        title={t("remoteBrowser.ai.title", "AI 助手")}
-                      >
-                        {isMobile
-                          ? null
-                          : t("remoteBrowser.ai.title", "AI 助手")}
-                      </Button>
-                      <Tooltip
-                        title={t(
-                          "skillRecordGuide.buttonTip",
-                          "录制浏览器操作，生成可复用的技能脚本",
-                        )}
-                      >
-                        <Button
-                          size="small"
-                          icon={<Sparkles size={14} />}
-                          onClick={openSkillGuide}
-                          aria-label={t(
-                            "skillRecordGuide.buttonLabel",
-                            "技能录制",
-                          )}
-                        >
-                          {isMobile
-                            ? null
-                            : t("skillRecordGuide.buttonLabel", "技能录制")}
-                        </Button>
-                      </Tooltip>
+                      {personalChatAvailable && (
+                        <>
+                          <Button
+                            size="small"
+                            type={isAiPanelOpen ? "primary" : "default"}
+                            icon={<Bot size={14} />}
+                            onClick={handleAiPanelToggle}
+                            aria-label={t("remoteBrowser.ai.title", "AI 助手")}
+                            title={t("remoteBrowser.ai.title", "AI 助手")}
+                          >
+                            {isMobile
+                              ? null
+                              : t("remoteBrowser.ai.title", "AI 助手")}
+                          </Button>
+                          <Tooltip
+                            title={t(
+                              "skillRecordGuide.buttonTip",
+                              "录制浏览器操作，生成可复用的技能脚本",
+                            )}
+                          >
+                            <Button
+                              size="small"
+                              icon={<Sparkles size={14} />}
+                              onClick={openSkillGuide}
+                              aria-label={t(
+                                "skillRecordGuide.buttonLabel",
+                                "技能录制",
+                              )}
+                            >
+                              {isMobile
+                                ? null
+                                : t("skillRecordGuide.buttonLabel", "技能录制")}
+                            </Button>
+                          </Tooltip>
+                        </>
+                      )}
                       <Tooltip title={t("remoteBrowser.stop", "关闭浏览器")}>
                         <Button
                           size="small"
@@ -1547,7 +1546,7 @@ export default function RemoteBrowserPage({
             )}
           </div>
 
-          {isAiPanelOpen && (
+          {personalChatAvailable && isAiPanelOpen && (
             <div
               className={isMobile ? styles.aiPanelBottom : styles.aiPanelRight}
               style={

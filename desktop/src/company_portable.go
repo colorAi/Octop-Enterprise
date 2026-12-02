@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,13 +32,159 @@ func validateCompanyRuntime(root string) error {
 	return validateCompanyRuntimeWorkers(root, 4)
 }
 
+func launchReady(root string) bool {
+	if _, err := os.Stat(filepath.Join(root, "launch.py")); err != nil {
+		return false
+	}
+	info, err := os.Stat(pythonExe(root))
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1024 {
+		return false
+	}
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0
+}
+
+func pythonExe(root string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(root, "runtime", "python.exe")
+	}
+	return filepath.Join(root, "runtime", "bin", "python3")
+}
+
+func greenPlat() string {
+	osName := runtime.GOOS
+	arch := runtime.GOARCH
+	switch osName {
+	case "darwin":
+		osName = "darwin"
+	case "windows":
+		osName = "windows"
+	default:
+		osName = "linux"
+	}
+	switch arch {
+	case "arm64":
+		arch = "arm64"
+	default:
+		arch = "amd64"
+	}
+	return osName + "-" + arch
+}
+
+func bundledPortableZip() (string, error) {
+	if override := os.Getenv("OCTOP_DESKTOP_PORTABLE_ZIP"); override != "" {
+		if _, err := os.Stat(override); err != nil {
+			return "", fmt.Errorf("bundled portable package: %w", err)
+		}
+		return override, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Dir(exe)
+	plat := greenPlat()
+	legacy := fmt.Sprintf("Octop-%s.zip", plat)
+	searchDirs := []string{
+		dir,
+		filepath.Join(dir, "..", "Resources"),
+	}
+	for _, search := range searchDirs {
+		search = filepath.Clean(search)
+		legacyPath := filepath.Join(search, legacy)
+		if _, err := os.Stat(legacyPath); err == nil {
+			return legacyPath, nil
+		}
+		matches, _ := filepath.Glob(filepath.Join(search, "Octop-portable-"+plat+"-*.zip"))
+		if len(matches) > 0 {
+			sort.Strings(matches)
+			return matches[len(matches)-1], nil
+		}
+	}
+	return "", fmt.Errorf("bundled portable package %s not found beside application", legacy)
+}
+
+func unzipGreen(zipPath, dest string) error {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return unzipGreenFiles(r.File, dest)
+}
+
+func unzipGreenFiles(files []*zip.File, dest string) error {
+	_ = os.RemoveAll(dest)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	// Zip root is Octop-<plat>/… — strip that prefix.
+	for _, f := range files {
+		name := f.Name
+		parts := strings.SplitN(name, "/", 2)
+		if len(parts) < 2 {
+			continue
+		}
+		rel := parts[1]
+		if rel == "" {
+			continue
+		}
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		if !strings.HasPrefix(target, filepath.Clean(dest)+string(os.PathSeparator)) && target != filepath.Clean(dest) {
+			return fmt.Errorf("illegal zip path %s", name)
+		}
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			rc, err := f.Open()
+			if err != nil {
+				return err
+			}
+			linkTarget, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(string(linkTarget), target); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		_, err = io.Copy(out, rc)
+		out.Close()
+		rc.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func companyRuntimeRequired(root string) []string {
 	required := []string{"launch.py", "packages/octop/company_runtime.py", "tools/ffmpeg", "tools/ffprobe", "packages/openpyxl/__init__.py", "packages/docx/__init__.py", "packages/pptx/__init__.py", "packages/pypdf/__init__.py", "packages/PIL/__init__.py", "packages/pandas/__init__.py"}
 	if runtime.GOOS == "windows" {
 		required[2] += ".exe"
 		required[3] += ".exe"
 	}
-	required = append(required, "packages/octop_harness/__init__.py")
+	required = append(required, "packages/octop/engine/__init__.py")
 	py, _ := filepath.Rel(root, pythonExe(root))
 	required = append(required, filepath.ToSlash(py))
 	return required

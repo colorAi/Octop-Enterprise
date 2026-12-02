@@ -2,31 +2,31 @@
 
 from __future__ import annotations
 
-import asyncio
 import gzip
 import logging
 import os
 import shutil
 import time
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from octop.config import OctopConfig, load_config
+from octop.config import OctopConfig, initialize_config_file, load_config
 from octop.infra.agents.experts.catalog import ExpertCatalog, default_library_root
 from octop.infra.agents.manager import AgentManager
 from octop.infra.agents.plugins.manager import PluginManager
 from octop.infra.agents.subagents.catalog import SubagentCatalog, default_package_root
 from octop.infra.cron.manager import CronManager
-from octop.infra.db.factory import open_database, should_defer_control_plane_db
+from octop.infra.db.factory import (
+    assert_postgresql_control_plane,
+    open_database,
+    should_defer_control_plane_db,
+)
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.services import SharedServices, build_shared_services
 from octop.infra.gateway.gateway import Gateway
-from octop.infra.mobile.config_probe import ensure_mobile_capabilities_probed
-from octop.infra.proactive.scheduler import ProactiveCareScheduler
-from octop.infra.proactive.service import ProactiveCareService
 from octop.infra.setup import password_file as _wizard_pw
 from octop.infra.setup.password_file import WIZARD_FILE_NAME
 from octop.infra.setup.wizard_tokens import WizardTokenStore
@@ -219,10 +219,8 @@ class AppRuntime:
     gateway: Gateway
     cron_manager: CronManager
     user_manager: UserManager
-    proactive_scheduler: ProactiveCareScheduler
     trajectory_service: TrajectoryService | None = None
     history_archive: Any | None = None
-    bridge_manager: Any | None = None
 
     def replace_services(self, services: SharedServices, config: OctopConfig) -> None:
         """Retarget all runtime singletons onto a new SharedServices / config.
@@ -235,11 +233,6 @@ class AppRuntime:
         self.agent_registry.replace_persistence(services.repos, config)
         self.gateway.replace_repos(services.repos)
         self.cron_manager.replace_repos(services.repos)
-        self.proactive_scheduler.replace_persistence(
-            config_repo=services.repos.proactive_care_config_repo,
-            session_repo=services.repos.session_repo,
-            care_push_repo=services.repos.care_push_repo,
-        )
         if self.trajectory_service is not None:
             from octop.infra.history.trajectory.store import TrajectoryStore  # noqa: PLC0415
 
@@ -247,12 +240,22 @@ class AppRuntime:
 
 
 class OctopServer:
-    def __init__(self, home: Path | None = None, *, role: str = "monolith") -> None:
+    def __init__(
+        self,
+        home: Path | None = None,
+        *,
+        role: str = "monolith",
+        allow_sqlite: bool = False,
+    ) -> None:
         from octop.infra.utils.bounded_io import BoundedIO
 
         self.management_io = BoundedIO()
         self.role = role
+        self._allow_sqlite = allow_sqlite
         self.execution: Any = None
+        from octop.infra.company_runtime.model_streams import ModelStreams
+
+        self.company_model_streams = ModelStreams()
         self.runtime_shards: Any = None
         self._home = home or PathLayout.from_env().root
         self.paths = PathLayout(self._home)
@@ -352,22 +355,42 @@ class OctopServer:
     async def _start(self) -> None:
         if self._started:
             return
+        from octop.infra.utils.env_file import apply_env_file, env_file_path  # noqa: PLC0415
+
+        apply_env_file(env_file_path(self.paths.root))
+        config = load_config(self.paths.config, write_defaults=False)
+        self.config = config
+        deferred = should_defer_control_plane_db(config, self.paths)
+        if deferred:
+            from octop.infra.db.installation import claim_home
+
+            claim_home(self.paths.root)
+            initialize_config_file(self.paths.config)
+        else:
+            assert_postgresql_control_plane(config.database, allow_sqlite=self._allow_sqlite)
+            db = open_database(config, self.paths)
+            try:
+                if self.role == "worker":
+                    from octop.infra.execution.roles import require_initialized
+
+                    require_initialized(db)
+                else:
+                    run_migrations(db)
+                self.services = build_shared_services(db=db, paths=self.paths, config=config)
+            except BaseException:
+                db.close()
+                raise
+
         self.paths.ensure_root()
         # fnOS/容器内非 root 用户场景：把用户级 npm 全局 bin 目录（~/.npm-global）
         # 纳入进程 PATH，保证连接器 CLI（wecom-cli / lark-cli）可被检测与调用。
         from octop.infra.connectors.gateway.cli_install import ensure_cli_path  # noqa: PLC0415
 
         ensure_cli_path()
-        from octop.infra.utils.env_file import apply_env_file, env_file_path  # noqa: PLC0415
-
-        apply_env_file(env_file_path(self.paths.root))
         self._setup_logging()
         from octop.infra.backend.grep_safety import install_safe_grep_fallback  # noqa: PLC0415
 
         install_safe_grep_fallback()
-        config = ensure_mobile_capabilities_probed(self.paths.config)
-        self.config = config
-
         self.expert_catalog = ExpertCatalog(
             default_library_root(),
             extra_roots=[self.paths.expert_market_dir],
@@ -388,45 +411,33 @@ class OctopServer:
 
         self._started_at = int(time.time())
 
-        if should_defer_control_plane_db(config, self.paths):
+        if deferred:
             self._started = True
             self._emit_wizard_password(user_count=0)
             logger.info("control-plane database deferred until setup wizard chooses a backend")
             return
 
-        db = open_database(config, self.paths)
-        if self.role == "worker":
-            from octop.infra.execution.roles import require_initialized
-
-            require_initialized(db)
-        else:
-            run_migrations(db)
-        self.services = build_shared_services(db=db, paths=self.paths, config=config)
+        assert self.services is not None
+        db = self.services.db
         if self.role == "monolith" and self.services.execution_repo.mode() == "distributed-v1":
             db.close()
             raise ValueError(
                 "this database uses web/worker roles; stop the old monolith before cutover"
             )
         if self.role == "worker":
-            from docker.client import DockerClient
+            import socket
 
             from octop.infra.execution.profiles import profile
             from octop.infra.execution.service import ExecutionService
-            from octop.infra.execution.stop_verifier import worker_identity
+            from octop.infra.execution.stop_verifier import process_worker_identity
 
             node = os.environ.get("OCTOP_NODE_ID", "")
             incarnation = os.environ.get("OCTOP_NODE_INCARNATION", "")
-
-            def inspect_identity() -> tuple[str, str]:
-                with closing(DockerClient.from_env(timeout=5)) as client:
-                    return worker_identity(
-                        client,
-                        os.environ.get("OCTOP_CONTAINER_ID") or os.environ.get("HOSTNAME", ""),
-                        node,
-                        incarnation,
-                    )
-
-            container_id, incarnation = await self.management_io.run(inspect_identity)
+            container_id, incarnation = process_worker_identity(
+                node,
+                incarnation,
+                hostname=os.environ.get("HOSTNAME") or socket.gethostname(),
+            )
 
             self.execution = ExecutionService(
                 self.services.execution_repo,
@@ -455,11 +466,6 @@ class OctopServer:
                     self.execution.incarnation,
                 )
             await self.execution.start_lease()
-            from octop.infra.backend.isolation import configure_execution_tracking
-
-            configure_execution_tracking(
-                self.execution.repo, self.execution.node, self.execution.incarnation
-            )
         from octop.infra.auth.captcha import boot_from_services  # noqa: PLC0415
 
         boot_from_services(self.services.settings_repo, self.services.secret_repo)
@@ -482,8 +488,9 @@ class OctopServer:
         """
         if self.database_bound:
             return
-        config = load_config(self.paths.config)
+        config = load_config(self.paths.config, write_defaults=False)
         self.config = config
+        assert_postgresql_control_plane(config.database, allow_sqlite=self._allow_sqlite)
         db = open_database(config, self.paths)
         try:
             run_migrations(db)
@@ -596,11 +603,6 @@ class OctopServer:
         else:
             await cron_mgr.boot()
 
-        from octop.infra.setup.tls.renewal import install_auto_renewal_job
-
-        if self.runtime_shards is None or self.runtime_shards.primary:
-            install_auto_renewal_job(cron_mgr, paths=self.paths)
-
         from octop.infra.backup.auto import install_auto_backup_job
 
         if self.runtime_shards is None or self.runtime_shards.primary:
@@ -612,24 +614,6 @@ class OctopServer:
         hitl_session_store.replace_repo(self.services.repos.thread_repo)
         registry.set_hitl_session_store(hitl_session_store)
 
-        care_service = ProactiveCareService(
-            gateway=gateway,
-            care_push_repo=self.services.repos.care_push_repo,
-            agent_manager=registry,
-            timezone=config.default_timezone,
-        )
-        proactive_scheduler = ProactiveCareScheduler(
-            care_service=care_service,
-            config_repo=self.services.repos.proactive_care_config_repo,
-            session_repo=self.services.repos.session_repo,
-            agent_repo=self.services.repos.agent_repo,
-            user_repo=self.services.repos.user_repo,
-            default_timezone=config.default_timezone,
-        )
-        registry.set_proactive_scheduler(proactive_scheduler)
-        if self.runtime_shards is not None:
-            proactive_scheduler.owns_user = self.runtime_shards.owns_user
-
         if self.role == "worker":
             await registry.boot(lazy=True)
         else:
@@ -638,49 +622,14 @@ class OctopServer:
 
         user_mgr = UserManager(self.services)
         await user_mgr.boot()
-        if self.role == "monolith":
-            await proactive_scheduler.start_all()
-
-        from octop.infra.auth.tokens import sign_token
-        from octop.infra.bridge.manager import BridgeManager, public_base_url_from_config
-
-        services = self.services
-        if services is None:
-            raise RuntimeError("shared services not ready for bridge")
-
-        def _sign_user_token(user: Any) -> str:
-            secret = services.secret_repo.get("jwt")
-            if secret is None:
-                raise RuntimeError("jwt secret missing")
-            ttl = services.config.access_token_ttl_seconds
-            return sign_token(
-                secret,
-                sub=int(user.id),
-                uname=str(user.username),
-                role=str(user.role),
-                ttl_seconds=ttl,
-            )
-
-        advertise = public_base_url_from_config(config.bind_host, config.port)
-        bridge_mgr = BridgeManager(
-            bridge_repo=services.bridge_connection_repo,
-            secret_repo=services.secret_repo,
-            user_repo=services.user_repo,
-            advertise_base_url=advertise,
-            token_signer=_sign_user_token,
-        )
-        if self.runtime_shards is not None:
-            bridge_mgr.owns_user = self.runtime_shards.owns_user
 
         self.app_runtime = AppRuntime(
             agent_registry=registry,
             gateway=gateway,
             cron_manager=cron_mgr,
             user_manager=user_mgr,
-            proactive_scheduler=proactive_scheduler,
             trajectory_service=trajectory_service,
             history_archive=history_archive,
-            bridge_manager=bridge_mgr,
         )
         from octop.infra.knowledge.jobs import resume_pending_index_jobs  # noqa: PLC0415
 
@@ -698,22 +647,28 @@ class OctopServer:
         if self.runtime_shards is None or self.runtime_shards.primary:
             await self.employee_resources.recover_temporary_files()
         registry.employee_resources = self.employee_resources
-        if self.role == "worker":
-            from octop.infra.backend.isolation import isolation_enabled
+        if config.database.is_postgresql:
             from octop.infra.users.source_publication import SourcePublication
 
-            if not isolation_enabled():
-                raise ValueError("worker role requires Docker workspace isolation")
             self.employee_resources.publication = SourcePublication(
                 self.employee_resources,
-                executor=(self.execution.node, self.execution.incarnation),
+                executor=(self.execution.node, self.execution.incarnation)
+                if self.execution is not None
+                else None,
             )
-            if self.runtime_shards.primary:
+            if self.runtime_shards is None or self.runtime_shards.primary:
                 await self.employee_resources.publication.start()
         if config.device_channel_enabled:
+            from octop.infra.db.installation import home_identity
             from octop.infra.devices.manager import DeviceManager
 
-            self.devices = DeviceManager(self.services.device_repo, execution=self.execution)
+            self.devices = DeviceManager(
+                self.services.device_repo,
+                execution=self.execution,
+                installation_id=home_identity(self.paths.root)
+                if config.database.is_postgresql
+                else None,
+            )
             registry.device_manager = self.devices
 
         if self.role == "worker":
@@ -730,21 +685,13 @@ class OctopServer:
             await self.group_experts.start(background=self.runtime_shards.primary)
             await gateway.reload_channels_from_db()
             cron_mgr.resume()
-            await proactive_scheduler.start_all()
             await self.runtime_shards.start()
-
-        # Resume Bridge links that opted into auto-reconnect (best-effort).
-        async def _resume_bridges() -> None:
-            with suppress(Exception):
-                await bridge_mgr.resume_auto_connections()
-
-        asyncio.create_task(_resume_bridges(), name="bridge-auto-resume")
 
     def _emit_wizard_password(self, *, user_count: int) -> None:
         config = self.config
         if config is None:
             return
-        wizard_home = Path.home()
+        wizard_home = self.paths.root
         if config.require_setup_password:
             try:
                 new_pw = _wizard_pw.boot_self_heal(wizard_home, user_count=user_count)
@@ -760,7 +707,7 @@ class OctopServer:
                 "║  Octop first-run wizard password (one-time use):          ║\n"
                 f"║  {new_pw:<54}  ║\n"
                 "║  Open the dashboard and paste it into the setup wizard.  ║\n"
-                "║  File: ~/octop-login.txt                                   ║\n"
+                f"║  File: {wizard_home / WIZARD_FILE_NAME}\n"
                 "╚══════════════════════════════════════════════════════════╝"
                 "\033[0m\n"
             )
@@ -774,6 +721,7 @@ class OctopServer:
         if not self._started:
             return
         try:
+            await self.company_model_streams.cancel()
             if self.runtime_shards is not None:
                 await self.runtime_shards.close()
             if self.execution is not None:
@@ -794,7 +742,6 @@ class OctopServer:
                 self.communication = None
             if self.app_runtime is not None:
                 rt = self.app_runtime
-                await rt.proactive_scheduler.shutdown()
                 await rt.cron_manager.shutdown()
                 await rt.gateway.shutdown()
                 await rt.agent_registry.shutdown()
@@ -805,10 +752,6 @@ class OctopServer:
 
             dispose_all_browse_sessions()
         finally:
-            if self.role == "worker":
-                from octop.infra.backend.isolation import clear_execution_tracking
-
-                clear_execution_tracking()
             if self.services is not None:
                 self.services.db.close()
             self.services = None

@@ -50,30 +50,25 @@ vi.mock("./ChatDockToolUiContent", () => ({
   default: () => <div data-testid="tool-ui" />,
 }));
 
-vi.mock("../../Control/Terminal", () => ({
-  default: () => <div data-testid="terminal-page" />,
-}));
-
 const baseProps = {
   mode: "right" as const,
   onModeChange: vi.fn(),
   onClose: vi.fn(),
   agentId: "agent-a",
   filePaths: [] as string[],
-  openTabs: [{ id: "terminal" as const, kind: "terminal" as const }],
-  activeTabId: "terminal" as const,
+  openTabs: [{ id: "files" as const, kind: "files" as const }],
+  activeTabId: "files" as const,
   onSelectTab: vi.fn(),
   onCloseTab: vi.fn(),
   onOpenFile: vi.fn(),
 };
 
 describe("ChatDockPanel add-tab menu", () => {
-  it("shows a + control that opens workspace / browser / files / terminal", async () => {
+  it("shows a + control that opens workspace / browser / files", async () => {
     const user = userEvent.setup();
     const onOpenWorkspace = vi.fn();
     const onOpenBrowser = vi.fn();
     const onOpenFiles = vi.fn();
-    const onOpenTerminal = vi.fn();
 
     render(
       <ChatDockPanel
@@ -82,7 +77,6 @@ describe("ChatDockPanel add-tab menu", () => {
           onOpenWorkspace,
           onOpenBrowser,
           onOpenFiles,
-          onOpenTerminal,
         }}
       />,
     );
@@ -95,7 +89,7 @@ describe("ChatDockPanel add-tab menu", () => {
     expect(onOpenWorkspace).toHaveBeenCalledTimes(1);
 
     await user.click(addBtn);
-    await user.click(await screen.findByText("文件变更"));
+    await user.click(await screen.findByRole("menuitem", { name: /文件变更/ }));
     expect(onOpenFiles).toHaveBeenCalledTimes(1);
 
     await user.click(addBtn);
@@ -103,10 +97,7 @@ describe("ChatDockPanel add-tab menu", () => {
     expect(onOpenBrowser).toHaveBeenCalledTimes(1);
 
     await user.click(addBtn);
-    // Terminal appears both as the open tab label and the menu item.
-    const terminalItems = await screen.findAllByText("终端");
-    await user.click(terminalItems[terminalItems.length - 1]!);
-    expect(onOpenTerminal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("终端")).toBeNull();
   });
 
   it("hides the + control when no add-tab handlers are provided", () => {

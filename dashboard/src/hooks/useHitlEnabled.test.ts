@@ -14,6 +14,17 @@ describe("useHitlEnabled", () => {
     hitl.mockReset();
   });
 
+  it("shows local approvals even when server approvals are disabled", () => {
+    vi.stubGlobal("octopDesktopWorkspace", {});
+    try {
+      const hook = renderHook(() => useHitlEnabled());
+      expect(hook.result.current).toBe(true);
+      expect(hitl).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reports enabled after the server says so", async () => {
     hitl.mockResolvedValue({
       enabled: true,

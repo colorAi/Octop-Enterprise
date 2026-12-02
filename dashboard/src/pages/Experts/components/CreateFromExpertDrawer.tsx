@@ -56,20 +56,6 @@ import {
 import type { ExpertSummary } from "./ExpertCard";
 import { groupExpertFiles, type NamedFileContent } from "./expertFileGroups";
 import { metaForFile } from "./iconForName";
-import {
-  buildBackendSpec,
-  DEFAULT_BACKEND,
-  ensureBubblewrapAfterProbe,
-  ensureBwrapMessage,
-  ensureBwrapToastKind,
-  probeRootDir,
-  rootDirProbeMessage,
-  shouldProbeRootDir,
-  supportsHostSkillPackages,
-  validatePathMappings,
-  type PathMapping,
-} from "./agentBackendForm";
-import AgentBackendFields from "./AgentBackendFields";
 import ExpertAvatarPicker from "./ExpertAvatarPicker";
 import ExpertComposerDefaultsFields from "./ExpertComposerDefaultsFields";
 import WelcomeConfig, { type WelcomeConfigRef } from "./WelcomeConfig";
@@ -226,9 +212,6 @@ export default function CreateFromExpertDrawer({
       welcome_message?: string;
       default_model: string;
       conversation_mode: ConversationMode;
-      backend_choice: string;
-      composite_default: string;
-      root_dir?: string;
       skill_package_ids?: string[];
       knowledge_base_ids?: string[];
       mcp_servers?: string[];
@@ -237,10 +220,7 @@ export default function CreateFromExpertDrawer({
   >();
   const [submitting, setSubmitting] = useState(false);
 
-  const { models, modelsLoading, backends, backendsLoading } =
-    useAgentFormResources(open && !!source);
-
-  const [pathMappings, setPathMappings] = useState<PathMapping[]>([]);
+  const { models, modelsLoading } = useAgentFormResources(open && !!source);
 
   const [fileContents, setFileContents] = useState<FileContent[]>([]);
   const [originalFileContents, setOriginalFileContents] = useState<
@@ -267,19 +247,6 @@ export default function CreateFromExpertDrawer({
   const [promptsSourceKey, setPromptsSourceKey] = useState("");
   const welcomeConfigRef = useRef<WelcomeConfigRef>(null);
 
-  const backendChoice =
-    Form.useWatch("backend_choice", form) ?? DEFAULT_BACKEND;
-  const watchedRootDir = Form.useWatch("root_dir", form);
-  const skillPackagesSupported = supportsHostSkillPackages({
-    backendChoice,
-    rootDir: watchedRootDir,
-  });
-
-  useEffect(() => {
-    if (skillPackagesSupported) return;
-    form.setFieldsValue({ skill_package_ids: [] });
-  }, [skillPackagesSupported, form]);
-
   const sourceKey = useMemo(() => {
     if (!source) return "";
     if (source.kind === "builtin") return `builtin:${source.expert.id}`;
@@ -300,7 +267,6 @@ export default function CreateFromExpertDrawer({
     if (!open || !source) return;
     let cancelled = false;
 
-    setPathMappings([]);
     const defaults = sourceDefaults(source, lang);
     setColorPalette(parseStoredColor(defaults.color) ?? DEFAULT_PALETTE);
     setAvatarFile(null);
@@ -315,8 +281,6 @@ export default function CreateFromExpertDrawer({
       welcome_message: defaults.welcome_message,
       default_model: MODEL_AUTO_VALUE,
       conversation_mode: DEFAULT_CONVERSATION_MODE,
-      backend_choice: DEFAULT_BACKEND,
-      composite_default: DEFAULT_BACKEND,
       skill_package_ids: [],
       knowledge_base_ids: [],
       mcp_servers: [],
@@ -396,42 +360,8 @@ export default function CreateFromExpertDrawer({
     const stored = form.getFieldsValue(true) as {
       welcome_message?: string;
     };
-    if (values.backend_choice === "composite") {
-      const pathError = validatePathMappings(pathMappings, t);
-      if (pathError) {
-        message.error(pathError);
-        return;
-      }
-    }
-    if (shouldProbeRootDir(values.backend_choice, values.root_dir)) {
-      const probe = await probeRootDir(values.root_dir ?? "/");
-      if (!probe.ok) {
-        message.error(
-          `${rootDirProbeMessage(probe, t)}\n${t(
-            "experts.rootDirProbe.guidance",
-          )}`,
-        );
-        return;
-      }
-    }
     setSubmitting(true);
-    let bwrapToast: { kind: "success" | "warning"; text: string } | null = null;
     try {
-      if (shouldProbeRootDir(values.backend_choice, values.root_dir)) {
-        const bwrap = await ensureBubblewrapAfterProbe();
-        const kind = ensureBwrapToastKind(bwrap.status);
-        if (kind !== "none") {
-          bwrapToast = { kind, text: ensureBwrapMessage(bwrap, t) };
-        }
-      }
-
-      const backendSpec = buildBackendSpec(
-        values.backend_choice,
-        values.composite_default ?? DEFAULT_BACKEND,
-        pathMappings,
-        values.root_dir,
-      );
-
       const welcomeText = (stored.welcome_message ?? "").trim();
       const composerPatch = diffComposerFiles(
         originalFileContents,
@@ -448,10 +378,7 @@ export default function CreateFromExpertDrawer({
         description: values.description || undefined,
         agent_id: values.agent_id?.trim() || undefined,
         default_model: defaultModelFromForm(values.default_model) ?? undefined,
-        backend: backendSpec,
-        skill_package_ids: skillPackagesSupported
-          ? values.skill_package_ids ?? []
-          : [],
+        skill_package_ids: values.skill_package_ids ?? [],
         knowledge_base_ids: values.knowledge_base_ids ?? [],
         mcp_servers: values.mcp_servers ?? [],
         color: isCuratedPalette(colorPalette)
@@ -524,11 +451,6 @@ export default function CreateFromExpertDrawer({
           message.warning(t("experts.avatarUploadLater"));
         }
       }
-      if (bwrapToast?.kind === "success") {
-        message.success(bwrapToast.text);
-      } else if (bwrapToast?.kind === "warning") {
-        message.warning(bwrapToast.text);
-      }
       form.resetFields();
       onCreated(body.agent_id, body.name);
     } catch (err) {
@@ -537,19 +459,6 @@ export default function CreateFromExpertDrawer({
       setSubmitting(false);
     }
   };
-
-  const addPathMapping = () =>
-    setPathMappings((prev) => [...prev, { path: "", backend: "" }]);
-  const removePathMapping = (index: number) =>
-    setPathMappings((prev) => prev.filter((_, i) => i !== index));
-  const updatePathMapping = (
-    index: number,
-    field: keyof PathMapping,
-    value: string,
-  ) =>
-    setPathMappings((prev) =>
-      prev.map((m, i) => (i === index ? { ...m, [field]: value } : m)),
-    );
 
   const hasNoModels = !modelsLoading && models.length === 0;
   const modelOptions = buildModelSelectOptions(
@@ -796,31 +705,16 @@ export default function CreateFromExpertDrawer({
           />
         </Form.Item>
 
-        <AgentBackendFields
-          backends={backends}
-          backendsLoading={backendsLoading}
-          backendChoice={backendChoice}
-          pathMappings={pathMappings}
-          rootDirMode="create"
-          onAddPathMapping={addPathMapping}
-          onRemovePathMapping={removePathMapping}
-          onUpdatePathMapping={updatePathMapping}
-        />
         <AgentTrajectoryField />
 
         <Form.Item
           name="skill_package_ids"
           label={t("experts.skillPackagesLabel")}
-          extra={
-            skillPackagesSupported
-              ? t("experts.skillPackagesHint")
-              : t("experts.skillPackagesUnsupportedHint")
-          }
+          extra={t("experts.skillPackagesHint")}
         >
           <Select
             mode="multiple"
             allowClear
-            disabled={!skillPackagesSupported}
             loading={skillPackagesLoading}
             options={skillPackages.map((pack) => ({
               value: pack.id,

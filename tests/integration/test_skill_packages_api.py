@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -314,6 +315,36 @@ async def test_delete_package_strips_agent_mounts(env_with_main_agent: Any) -> N
     assert server.app_runtime.agent_registry.get_config(agent_id)["skill_package_ids"] == []
 
 
+async def test_skill_package_hub_routes_disabled_by_default(env: Any) -> None:
+    client, server, auth = env
+    assert server.config.enable_public_skillhub is False
+    created = await client.post(
+        "/api/skill-packages",
+        headers=auth,
+        json={"name": "Enterprise Pack"},
+    )
+    assert created.status_code == 200
+    pkg_id = created.json()["id"]
+    for method, path, kwargs in (
+        ("GET", "/api/skill-packages/hub/search", {}),
+        ("GET", "/api/skill-packages/hub/rankings", {}),
+        ("POST", "/api/skill-packages/from-skillhub", {"json": {"slug": "office-suite"}}),
+        (
+            "POST",
+            f"/api/skill-packages/{pkg_id}/skills/hub/install",
+            {"json": {"skill_name": "demo"}},
+        ),
+        (
+            "POST",
+            f"/api/skill-packages/{pkg_id}/skills/import",
+            {"json": {"bundle_url": "https://clawhub.ai/demo/office-suite"}},
+        ),
+    ):
+        response = await client.request(method, path, headers=auth, **kwargs)
+        assert response.status_code == 403, (path, response.status_code, response.text)
+        assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
 async def test_create_package_from_skillhub_returns_skills_and_rejects_duplicate_name(
     env: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,7 +354,8 @@ async def test_create_package_from_skillhub_returns_skills_and_rejects_duplicate
         create_package_from_skillhub as real_create,
     )
 
-    client, _server, auth = env
+    client, server, auth = env
+    server.config = replace(server.config, enable_public_skillhub=True)
 
     def _fake_create(store: Any, **kwargs: Any) -> Any:
         return real_create(
@@ -373,7 +405,8 @@ async def test_create_package_from_skillhub_maps_skill_download_error(
     from octop.api.routers import skill_packages
     from octop.infra.skills.skillhub_market import SkillHubMarketError
 
-    client, _server, auth = env
+    client, server, auth = env
+    server.config = replace(server.config, enable_public_skillhub=True)
 
     def _raise_download_error(*_args: Any, **_kwargs: Any) -> None:
         raise SkillHubMarketError("SkillHub download failed")

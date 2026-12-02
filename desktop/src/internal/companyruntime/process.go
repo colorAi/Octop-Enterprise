@@ -156,7 +156,13 @@ func (p *Process) Alive() bool {
 		return true
 	}
 }
-func (p *Process) Close() { p.closeOnce.Do(func() { _ = p.stdin.Close(); kill(p.cmd) }) }
+func (p *Process) Close() {
+	p.closeOnce.Do(func() {
+		// A worker reading stdin can exit on EOF and orphan its tools before the tree is captured.
+		kill(p.cmd)
+		_ = p.stdin.Close()
+	})
+}
 
 // Environment discards ambient Python configuration and uses only packaged tools.
 func Environment(stateDir, root, path, cacheDir string) []string {

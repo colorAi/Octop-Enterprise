@@ -7,12 +7,17 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import LocalWorkspaceSettings from "./LocalWorkspaceSettings";
+import { DesktopProjectsProvider } from "../context/DesktopProjectsContext";
+import type { DesktopRuntimeBridge } from "../api/desktopRuntime";
 
 const mock = vi.hoisted(() => ({
   t: (key: string) => key,
   status: vi.fn(),
   reconcile: vi.fn(),
   error: vi.fn(),
+  deviceState: "online",
+  connectionError: "",
+  retry: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: mock.t }) }));
 vi.mock("@/utils/antdMessage", () => ({ message: { error: mock.error } }));
@@ -20,7 +25,13 @@ vi.mock("../api/desktopRuntime", () => ({ requireDesktopRuntime: () => mock }));
 vi.mock("../context/DesktopWorkspaceContext", () => ({
   useDesktopWorkspace: () => ({
     available: true,
-    state: { state: "online", path: "/workspace", grant: { id: "grant" } },
+    state: {
+      state: mock.deviceState,
+      path: "/workspace",
+      grant: { id: "grant" },
+    },
+    error: mock.connectionError,
+    retry: mock.retry,
   }),
 }));
 
@@ -28,6 +39,29 @@ beforeEach(() => {
   mock.status.mockReset().mockResolvedValue({ tools: {}, active_tasks: [] });
   mock.reconcile.mockReset();
   mock.error.mockReset();
+  mock.deviceState = "online";
+  mock.connectionError = "";
+  mock.retry.mockClear();
+});
+
+it("shows the connection error and retries pairing in multi-project mode", () => {
+  mock.deviceState = "unpaired";
+  mock.connectionError = "connection_failed";
+  window.__octopRuntime = { projects: {} } as unknown as DesktopRuntimeBridge;
+  try {
+    render(
+      <DesktopProjectsProvider>
+        <LocalWorkspaceSettings />
+      </DesktopProjectsProvider>,
+    );
+    expect(
+      screen.getByText("devices.workspaceError_connection_failed"),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(mock.retry).toHaveBeenCalledOnce();
+  } finally {
+    delete window.__octopRuntime;
+  }
 });
 
 it("shows progress and completion when manually checking an empty tool result", async () => {

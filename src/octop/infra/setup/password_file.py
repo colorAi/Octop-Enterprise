@@ -1,4 +1,4 @@
-"""Setup wizard password file at ``<home>/octop-login.txt``."""
+"""Setup wizard password file at ``<OCTOP_HOME>/octop-login.txt``."""
 
 from __future__ import annotations
 

@@ -244,7 +244,8 @@ def test_worker_identity_distinguishes_python_launches_and_container_restarts(se
     confirm_container_stopped(repo, docker, "identity-worker", first)
 
 
-def test_stop_cli_closes_docker_client_without_requiring_context_manager(monkeypatch):
+def test_stop_cli_confirms_without_docker_socket_and_supports_inspect_json(tmp_path, monkeypatch):
+    import json
     from contextlib import nullcontext
     from unittest.mock import Mock
 
@@ -252,15 +253,66 @@ def test_stop_cli_closes_docker_client_without_requiring_context_manager(monkeyp
 
     from octop.cli.commands import execution as commands
 
-    client = SimpleNamespace(close=Mock())
     services = SimpleNamespace(execution_repo=object())
     monkeypatch.setattr(commands, "open_cli_services", lambda **_: nullcontext(services))
-    monkeypatch.setattr("docker.client.DockerClient.from_env", lambda **_: client)
     confirm = Mock()
-    monkeypatch.setattr("octop.infra.execution.stop_verifier.confirm_container_stopped", confirm)
+    monkeypatch.setattr("octop.infra.execution.stop_verifier.confirm_worker_stopped", confirm)
     result = CliRunner().invoke(
         commands.execution, ["confirm-stop", "--node", "worker", "--incarnation", "boot"]
     )
     assert result.exit_code == 0, result.exception
-    confirm.assert_called_once_with(services.execution_repo, client, "worker", "boot")
-    client.close.assert_called_once()
+    confirm.assert_called_once_with(
+        services.execution_repo,
+        "worker",
+        "boot",
+        reason="operator_confirmed_after_stop",
+        inspect_payload=None,
+    )
+
+    inspect_file = tmp_path / "inspect.json"
+    payload = [{"Id": "cid1", "State": {"Running": False, "FinishedAt": "2026-11-27T00:00:00Z"}}]
+    inspect_file.write_text(json.dumps(payload), encoding="utf-8")
+    confirm.reset_mock()
+    result2 = CliRunner().invoke(
+        commands.execution,
+        [
+            "confirm-stop",
+            "--node",
+            "worker",
+            "--incarnation",
+            "boot",
+            "--inspect-json",
+            str(inspect_file),
+        ],
+    )
+    assert result2.exit_code == 0, result2.exception
+    confirm.assert_called_once_with(
+        services.execution_repo,
+        "worker",
+        "boot",
+        reason="operator_confirmed_after_stop",
+        inspect_payload=payload[0],
+    )
+
+
+@pytest.mark.asyncio
+async def test_personal_execution_refusal_releases_thread_for_desktop(setup):
+    from octop.infra.errors import ErrorCode, OctopError
+
+    _, repo, user = setup
+    worker = ExecutionService(repo, node="worker", incarnation="boot1", role="worker")
+
+    async def reject_personal(run, decision):
+        raise OctopError.localized(ErrorCode.PERSONAL_EXPERT_DESKTOP_ONLY)
+        yield  # mark this handler as an async generator
+
+    worker.handler = reject_personal
+    queued = submit(repo, user)
+    await worker.start()
+    try:
+        async with asyncio.timeout(5):
+            _ = [event async for event in worker.replay(queued["run_id"], user=user)]
+        assert repo.get(queued["run_id"])["state"] == "failed"
+        assert repo.active(queued["thread_id"]) is None
+    finally:
+        await worker.close()

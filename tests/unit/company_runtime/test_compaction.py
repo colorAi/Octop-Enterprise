@@ -217,7 +217,7 @@ async def test_long_tool_turn_auto_compacts_and_executes_write_once(company, tmp
     overflowed = False
 
     class LongTaskModel(ToolModel):
-        profile = {"max_input_tokens": 32768 if trigger == "pressure" else 64000}
+        profile = {"max_input_tokens": 6000 if trigger == "pressure" else 64000}
 
         async def astream(self, messages):
             nonlocal steps, summaries, overflowed

@@ -38,10 +38,12 @@ async def test_readiness_reports_failure_without_details(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "database,communication,sandbox",
-    [(True, 200, True), (False, 200, True), (True, 503, True), (True, 200, False)],
+    "database,communication",
+    [(True, 200), (False, 200), (True, 503)],
 )
-async def test_readiness_aggregates_enabled_services(monkeypatch, database, communication, sandbox):
+async def test_readiness_aggregates_enabled_services_without_docker_socket(
+    monkeypatch, database, communication
+):
     from contextlib import nullcontext
 
     from octop.infra import diagnostics
@@ -52,14 +54,7 @@ async def test_readiness_aggregates_enabled_services(monkeypatch, database, comm
         services=SimpleNamespace(db=SimpleNamespace(connect=lambda: nullcontext(connection))),
         communication=SimpleNamespace(enabled=True, url="http://communication.test"),
     )
-    monkeypatch.setenv("OCTOP_AGENT_ISOLATION", "docker")
-
-    def probe_sandbox():
-        if not sandbox:
-            raise RuntimeError("private infrastructure error must not be returned")
-        return True
-
-    monkeypatch.setattr(diagnostics, "_sandbox_ready", probe_sandbox)
+    monkeypatch.setenv("OCTOP_AGENT_ISOLATION", "containerless")
     client_type = httpx.AsyncClient
 
     def handler(request):
@@ -73,7 +68,8 @@ async def test_readiness_aggregates_enabled_services(monkeypatch, database, comm
         lambda **kwargs: client_type(transport=httpx.MockTransport(handler), **kwargs),
     )
     result = await diagnostics.readiness(server)
+    assert "sandbox" not in result["checks"]
     assert result == {
-        "ok": database and communication == 200 and sandbox,
-        "checks": {"database": database, "communication": communication == 200, "sandbox": sandbox},
+        "ok": database and communication == 200,
+        "checks": {"database": database, "communication": communication == 200},
     }

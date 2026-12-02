@@ -8,6 +8,13 @@ GREEN_WHEELS="${GREEN_ROOT}/wheels"
 GREEN_CACHE="${GREEN_ROOT}/.cache"
 GREEN_RELEASE="${GREEN_ROOT}/release"
 
+# Client and standalone builds share the portable interpreter only.
+use_client_build_dirs() {
+  GREEN_ROOT="${GREEN_CACHE}/client"
+  GREEN_WHEELS="${GREEN_WHEELS}/client"
+  GREEN_RELEASE="${GREEN_RELEASE}/client"
+}
+
 # Pin a known-good python-build-standalone release (override with PBS_TAG / PBS_PY).
 PBS_TAG="${PBS_TAG:-20251209}"
 PBS_PY="${PBS_PY:-3.12.12}"

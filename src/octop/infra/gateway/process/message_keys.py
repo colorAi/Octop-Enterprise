@@ -7,14 +7,18 @@ from typing import Any
 
 from octop_gateway.models import ImageContent, InboundMessage
 
+from octop.engine import (
+    CHECKPOINT_TS_KEY as CHECKPOINT_TS_KEY,
+)
+from octop.engine import (
+    COMPOSER_CTX_KEY as COMPOSER_CTX_KEY,
+)
+from octop.engine import (
+    INBOUND_ATTACHMENTS_KEY as INBOUND_ATTACHMENTS_KEY,
+)
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.utils.weixin_context import with_weixin_send_token
 
-# Persisted on HumanMessage.additional_kwargs for dashboard history UI.
-COMPOSER_CTX_KEY = "octop_composer_context"
-INBOUND_ATTACHMENTS_KEY = "octop_inbound_attachments"
-# Must match octop_harness.messages.CHECKPOINT_TS_KEY (epoch-ms).
-CHECKPOINT_TS_KEY = "checkpoint_ts"
 # Persisted on AIMessage.additional_kwargs when a stream fails mid-turn.
 STREAM_ERROR_FLAG = "octop_stream_error"
 STREAM_ERROR_CODE_KEY = "error_code"

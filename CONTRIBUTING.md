@@ -14,7 +14,7 @@ npm --prefix dashboard ci
 make build-frontend
 ```
 
-企业模式依赖 PostgreSQL、通信服务和 Docker 隔离，启动方法见[企业部署指南](docker/enterprise/README.md)。开发和测试使用独立配置与临时数据，不能连接正式业务库。
+企业模式使用 PostgreSQL、通信服务和服务端无容器隔离（不挂载 `/var/run/docker.sock`，也不创建个人沙箱容器），启动方法见[企业部署指南](docker/enterprise/README.md)。开发和测试使用独立配置与临时数据，不能连接正式业务库。
 
 ## 修改和验证
 

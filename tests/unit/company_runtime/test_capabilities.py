@@ -32,7 +32,7 @@ async def test_each_company_endpoint_requires_its_own_grant_before_provider_work
     server.employee_resources = resources
     generation = AsyncMock()
     monkeypatch.setattr(
-        "octop.infra.company_runtime.service.CompanyRuntimeService.media_agent", generation
+        "octop.infra.company_runtime.service.CompanyRuntimeService.media_workspace", generation
     )
     requests = {
         "images": {"operation_id": "image", "prompt": "test"},
@@ -235,9 +235,12 @@ async def test_native_company_capability_tools_and_artifacts(company, tmp_path, 
 
 
 @pytest.mark.asyncio
-async def test_native_snapshot_hides_unassigned_company_tools(company, tmp_path):
+async def test_native_snapshot_respects_expert_and_employee_tool_settings(company, tmp_path):
     server, client, _, _ = company
     install_agent(server)
+    server.services.agent_repo.update_config(
+        "expert", config_json=json.dumps({"tools_disabled": ["execute"]})
+    )
     server.employee_resources = SimpleNamespace(
         authorize=AsyncMock(),
         snapshot=AsyncMock(return_value=None),
@@ -271,6 +274,8 @@ async def test_native_snapshot_hides_unassigned_company_tools(company, tmp_path)
         )
         await asyncio.wait_for(runtime.work["thread1"], 15)
         assert events[-1]["status"] == "completed", events[-1]
+        assert "read_file" in observed
+        assert "execute" not in observed
         assert not {item[4] for item in CAPABILITIES.values()}.intersection(observed)
     finally:
         await runtime.close()

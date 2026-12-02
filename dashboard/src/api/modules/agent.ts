@@ -3,8 +3,6 @@ import type {
   AgentRequest,
   AgentsRunningConfig,
   HeartbeatConfig,
-  ProactiveConfig,
-  ProactiveCareConfig,
   TurnRequest,
 } from "../types";
 
@@ -74,23 +72,6 @@ export const agentApi = {
 
   updateHeartbeatConfig: (config: HeartbeatConfig) =>
     request<HeartbeatConfig>("/agent/heartbeat-config", {
-      method: "PUT",
-      body: JSON.stringify(config),
-    }),
-
-  getProactiveConfig: () => request<ProactiveConfig>("/agent/proactive-config"),
-
-  updateProactiveConfig: (config: ProactiveConfig) =>
-    request<ProactiveConfig>("/agent/proactive-config", {
-      method: "PUT",
-      body: JSON.stringify(config),
-    }),
-
-  getProactiveCareConfig: (agentId: string) =>
-    request<ProactiveCareConfig>(`/agents/${agentId}/proactive-care`),
-
-  updateProactiveCareConfig: (agentId: string, config: ProactiveCareConfig) =>
-    request<ProactiveCareConfig>(`/agents/${agentId}/proactive-care`, {
       method: "PUT",
       body: JSON.stringify(config),
     }),

@@ -19,15 +19,23 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import httpx
-from deepagents.backends import CompositeBackend, FilesystemBackend
-from langchain.agents.middleware import ModelRetryMiddleware
 from langchain_core.messages import HumanMessage, messages_to_dict
-from langchain_core.tools import ToolException, tool
-from octop_harness import HarnessAgent, HarnessAgentConfig
-from octop_harness.config import ModelConfig, ProviderConfig
-from octop_harness.llm.factory import ChatModelFactory
+from langchain_core.tools import StructuredTool, ToolException, tool
 
-from octop.infra.backend.grep_safety import install_safe_grep_fallback
+from octop.engine import (
+    ENGINE_VERSION,
+    INBOUND_ATTACHMENTS_KEY,
+    CompositeWorkspaceBackend,
+    ContextCompactor,
+    EngineModelRetryMiddleware,
+    LocalWorkspaceBackend,
+    RuntimeEngine,
+    RuntimeEngineConfig,
+    ToolFailureTracker,
+    ToolOutputOffloader,
+    setup_engine_logging,
+)
+from octop.infra.agents.settings.runtime_limits import agent_recursion_limit
 from octop.infra.company_runtime.approvals import CompanyToolGuard
 from octop.infra.company_runtime.capabilities_middleware import CompanyCapabilitiesMiddleware
 from octop.infra.company_runtime.checkpoints import LocalCheckpointSaver, flush_checkpoints
@@ -46,19 +54,19 @@ from octop.infra.company_runtime.local import (
     image_reference_inputs,
     local_attachment_metadata,
     project_media_path,
+    tool_operation_id,
 )
 from octop.infra.company_runtime.memory_middleware import CompanyMemoryMiddleware
 from octop.infra.company_runtime.model_context import company_model_profile
 from octop.infra.company_runtime.steer import CompanySteering
-from octop.infra.company_runtime.ui_stream import project_ui_chunk
-from octop.infra.gateway.process.message_keys import INBOUND_ATTACHMENTS_KEY
+from octop.infra.company_runtime.ui_stream import InterruptedOutput, project_ui_chunk
 from octop.infra.utils.asyncio import offload
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 logger = logging.getLogger(__name__)
 
 
-class CompanyModelFactory(ChatModelFactory):
+class CompanyModelFactory:
     def __init__(
         self,
         client: CompanyClient,
@@ -68,40 +76,45 @@ class CompanyModelFactory(ChatModelFactory):
         model_profiles: dict[str, Any] | None = None,
         runtime_settings: dict[str, Any] | None = None,
     ) -> None:
-        providers: dict[str, ProviderConfig] = {}
+        self._refs = list(models)
+        self._runtime_settings = dict(runtime_settings or {})
         self.profiles = {
-            ref: company_model_profile((model_profiles or {}).get(ref, {}), runtime_settings or {})
+            ref: company_model_profile((model_profiles or {}).get(ref, {}), self._runtime_settings)
             for ref in models
         }
-        for ref in models:
-            provider, _, model = ref.partition("/")
-            providers.setdefault(
-                provider,
-                ProviderConfig(
-                    id=provider, base_url="http://company.invalid", api_key="company-proxy-only"
-                ),
-            ).models.append(
-                ModelConfig(
-                    id=model,
-                    max_input_tokens=self.profiles[ref]["max_input_tokens"],
-                    context_window=self.profiles[ref].get("context_window", 0),
-                    max_output_tokens=self.profiles[ref].get("max_output_tokens", 0),
-                )
-            )
-        super().__init__(list(providers.values()))
         self.client, self.task_id = client, task_id
 
+    def list_refs(self) -> list[str]:
+        return list(self._refs)
+
     def get_chat_model(self, model_ref: str, *, max_retries: int | None = None) -> Any:
-        if model_ref not in self.list_refs():
+        if model_ref not in self._refs:
             raise ValueError("model_not_available")
         instance = CompanyChatModel(
             client=self.client,
             task_id=self.task_id,
             model_ref=model_ref,
+            allow_truncation_continuation=bool(
+                self._runtime_settings.get("allow_truncation_continuation", True)
+            ),
         )
-        # Match harness profile injection, including its context_window extension.
         object.__setattr__(instance, "profile", self.profiles[model_ref].copy())
         return instance
+
+
+def desktop_mcp_tool(client: CompanyClient, task_id: str, spec: dict[str, Any]) -> StructuredTool:
+    name = spec["name"]
+
+    async def invoke(**arguments: Any) -> Any:
+        result = await client.reconnect_request(
+            f"tasks/{task_id}/mcp",
+            {"name": name, "arguments": arguments, "operation_id": tool_operation_id()},
+        )
+        return result["content"]
+
+    return StructuredTool(
+        name=name, description=spec["description"], args_schema=spec["parameters"], coroutine=invoke
+    )
 
 
 def cache_expert(root: Path, snapshot: dict[str, Any]) -> Path:
@@ -132,8 +145,6 @@ def cache_expert(root: Path, snapshot: dict[str, Any]) -> Path:
 
 class EnterpriseRuntime:
     def __init__(self, emit: Any) -> None:
-        # Employee processes do not run OctopServer.start().
-        install_safe_grep_fallback()
         self.client: CompanyClient | None = None
         self.tasks: dict[str, dict[str, Any]] = {}
 
@@ -169,24 +180,24 @@ class EnterpriseRuntime:
         ):
             raise RuntimeError("runtime_data_must_be_outside_project")
         await offload(self.state.mkdir, parents=True, exist_ok=True, mode=0o700)
-        from octop_harness.observability.logging import setup_logging
-
-        setup_logging(log_dir=self.state / "logs")
+        setup_engine_logging(self.state / "logs")
         install_file = self.state / "installation.json"
         if install_file.exists():
             self.installation_token = json.loads(await offload(install_file.read_text))["token"]
         else:
             self.installation_token = secrets.token_urlsafe(32)
             await offload(atomic_json, install_file, {"token": self.installation_token})
-        self.authorized = params.get("execute_authorized") is True
         self.client = CompanyClient(params["company_url"], params["credential"])
         capabilities = await self.client.request("capabilities")
+        self.client.resumable_models = "model_stream_resume_v1" in capabilities.get("features", [])
+        self.client.desktop_mcp = "desktop_mcp_v1" in capabilities.get("features", [])
         self.project_capable = "multi_project_v1" in capabilities.get("features", [])
+        self.authorized = not self.project_capable and params.get("execute_authorized") is True
         if capabilities["protocol_version"] != 1 or "checkpoint_batches" not in capabilities.get(
             "features", []
         ):
             raise RuntimeError("company_protocol_incompatible")
-        self.tools = {"python": sys.version.split()[0], "harness": version("octop-harness")}
+        self.tools = {"python": sys.version.split()[0], "engine": ENGINE_VERSION}
         # The native shell supplies a verified package path. Development is explicit.
         bin_dir = Path(sys.executable).parent
         tool_bin = os.environ.get("OCTOP_COMPANY_TOOL_BIN")
@@ -244,6 +255,7 @@ class EnterpriseRuntime:
         return {
             "protocol_version": 1,
             "capabilities": ["edit_message", "local_approvals"]
+            + (["desktop_mcp_v1"] if getattr(self.client, "desktop_mcp", False) else [])
             + (["multi_project_v1"] if self.project_capable else []),
             "tools": self.tools,
             "execute_authorized": self.authorized,
@@ -321,6 +333,8 @@ class EnterpriseRuntime:
             return await self._start(params)
 
     async def _start(self, params: dict[str, Any]) -> dict[str, str]:
+        if self.project_capable and not params.get("project_id"):
+            raise RuntimeError("thread_project_missing")
         if not self.client or (not self.authorized and not params.get("project_id")):
             raise RuntimeError("请选择工作目录并授权本机终端执行")
         if "ffmpeg" not in self.tools or any(
@@ -331,6 +345,20 @@ class EnterpriseRuntime:
             if not _IDENTIFIER.fullmatch(str(params.get(key, ""))):
                 raise ValueError("invalid_task_identity")
         thread = params["thread_id"]
+        scheduled = str(params["task_id"]).startswith("sjob_")
+        task_dir = self.state / "tasks" / params["task_id"]
+        receipt = task_dir / "task.json"
+        if scheduled and await offload(receipt.exists):
+            prior = json.loads(await offload(receipt.read_text, encoding="utf-8"))
+            await self.client.request(
+                "schedules/report",
+                {
+                    "installation_token": self.installation_token,
+                    "task_id": params["task_id"],
+                    "status": "error" if prior.get("status") == "failed" else "unknown",
+                },
+            )
+            raise RuntimeError("task_identity_conflict")
         if thread in self.work or len(self.work) >= 4:
             raise RuntimeError("已有任务正在本机执行")
         if self.tasks.get(thread, {}).get("status") == "unknown":
@@ -374,6 +402,10 @@ class EnterpriseRuntime:
             )
             if key in params
         }
+        if params.get("mcp_servers") and params.get("conversation_mode") not in {"ask", "plan"}:
+            if not self.client.desktop_mcp:
+                raise RuntimeError("company_mcp_upgrade_required")
+            request["mcp_servers"] = params["mcp_servers"]
         request["recovery_token"] = recovery
         request["installation_token"] = self.installation_token
         previous = self.tasks.get(thread)
@@ -410,27 +442,56 @@ class EnterpriseRuntime:
             "project_revision": int(params.get("project_revision", 1)),
             "project_previous_roots": params.get("project_previous_roots") or [],
         }
-        task_dir = self.state / "tasks" / task["task_id"]
-        if await offload((task_dir / "task.json").exists):
+        if not scheduled and await offload(receipt.exists):
             raise RuntimeError("task_identity_conflict")
         await offload(atomic_json, task_dir / "task.json", task)
         self.tasks[thread] = task
         try:
-            acquired = await self.client.request("tasks", request)
+            acquired = await self.client.request(
+                "tasks", {key: value for key, value in request.items() if key != "hitl_policy"}
+            )
         except CompanyServiceError as exc:
-            if 400 <= exc.status < 500 and exc.status not in {408, 429}:
-                # A definite rejection created no lease for this request.
+            if (400 <= exc.status < 500 and exc.status not in {408, 429}) or str(
+                exc
+            ) == "company_mcp_unavailable":
+                # A busy project rejected this occurrence before any local effect.
+                if scheduled and str(exc) in {"thread_already_running", "project_already_running"}:
+                    await offload(receipt.unlink)
+                    if previous is None:
+                        self.tasks.pop(thread, None)
+                    else:
+                        self.tasks[thread] = previous
+                    raise
                 task.update(status="failed", reported_status="failed", sync_state="synced")
-                await offload(atomic_json, task_dir / "task.json", task)
+                await offload(atomic_json, receipt, task)
+                if scheduled:
+                    await self.client.request(
+                        "schedules/report",
+                        {
+                            "installation_token": self.installation_token,
+                            "task_id": task["task_id"],
+                            "status": "error",
+                        },
+                    )
             raise
         if acquired["status"] != "running":
             task.update(status=acquired["status"], sync_state="synced")
             await offload(atomic_json, task_dir / "task.json", task)
             raise RuntimeError("task_already_finished")
         task["status"] = "running"
-        await offload(atomic_json, task_dir / "task.json", task)
-        request["inbound_attachments"] = inbound
-        self.work[thread] = asyncio.create_task(self.run(task, request, acquired, task_dir))
+        message = HumanMessage(
+            content=request["text"],
+            id=task["task_id"] + "_user",
+            additional_kwargs={INBOUND_ATTACHMENTS_KEY: inbound} if inbound else {},
+        )
+        # Persist the turn anchor before acknowledging start, including immediate stops.
+        await self.event(
+            task, task_dir, {"kind": "messages", "messages": messages_to_dict([message])}
+        )
+        self.steering.approvals.begin(thread, request.get("hitl_policy"))
+        self.work[thread] = asyncio.create_task(
+            self.run(task, request, acquired, task_dir, message)
+        )
         self.steering.begin(thread)
         return {"task_id": task["task_id"]}
 
@@ -528,11 +589,16 @@ class EnterpriseRuntime:
         work = self.work.get(thread)
         if not work:
             return {"status": "not_running"}
-        if "reported_status" in self.tasks[thread]:
+        task = self.tasks[thread]
+        # A newly scheduled worker must enter its try/finally to report an immediate stop.
+        await asyncio.sleep(0)
+        if "reported_status" in task:
             # Execution has ended. Let cleanup and the bounded final sync finish;
             # cancelling here would skip the done event and leave the thread busy.
-            return {"status": self.tasks[thread]["reported_status"]}
-        self.tasks[thread]["status"] = "cancel_requested"
+            return {"status": task["reported_status"]}
+        if task["status"] == "cancel_requested":
+            return {"status": "cancel_requested"}
+        task["status"] = "cancel_requested"
         self.steering.cancel(thread)
         work.cancel()
         return {"status": "cancel_requested"}
@@ -541,7 +607,8 @@ class EnterpriseRuntime:
         assert self.client
         task["seq"] += 1
         seq = task["seq"]
-        event = {"event_id": f"{task['task_id']}_{seq}", "seq": seq, "payload": payload}
+        suffix = "stopped" if payload.get("kind") == "interrupted_output" else str(seq)
+        event = {"event_id": f"{task['task_id']}_{suffix}", "seq": seq, "payload": payload}
         pending = directory / "pending" / f"{seq:08}.json"
         await offload(atomic_json, pending, event)
         await offload(atomic_json, directory / "task.json", task)
@@ -552,6 +619,7 @@ class EnterpriseRuntime:
         request: dict[str, Any],
         acquired: dict[str, Any],
         directory: Path,
+        message: HumanMessage,
     ) -> None:
         assert self.client
         client = self.client
@@ -562,6 +630,7 @@ class EnterpriseRuntime:
         agent = None
         watcher = None
         status, error, artifacts = "completed", "", []
+        interrupted = InterruptedOutput()
         sent_files: dict[str, dict[str, Any]] = {}
         try:
             if (
@@ -579,7 +648,15 @@ class EnterpriseRuntime:
                 [] if task.get("project_id") else await offload(artifact_index, project, limit=None)
             )
             snapshot = acquired["expert"]
-            if snapshot["harness_version"] != version("octop-harness"):
+            mcp_tools = [
+                desktop_mcp_tool(client, task_id, spec)
+                for spec in snapshot.get("mcp_tools", [])
+                if spec.get("server") in request.get("mcp_servers", [])
+                and re.fullmatch(r"mcp_[a-zA-Z0-9_-]{1,60}", spec.get("name", ""))
+            ]
+            mcp_names = frozenset(tool.name for tool in mcp_tools)
+            engine_version = snapshot.get("engine_version")
+            if engine_version is not None and engine_version != ENGINE_VERSION:
                 raise RuntimeError("公司引擎版本与客户端不兼容，请安装匹配的客户端")
             cache = await offload(cache_expert, self.state / "experts", snapshot)
             saver = LocalCheckpointSaver(client, task_id, thread, directory)
@@ -592,7 +669,7 @@ class EnterpriseRuntime:
             )
 
             async def authorize() -> None:
-                result = await client.request(f"tasks/{task_id}")
+                result = await client.read_task_step(f"tasks/{task_id}")
                 if result["status"] != "running":
                     raise asyncio.CancelledError()
 
@@ -600,7 +677,7 @@ class EnterpriseRuntime:
             async def memory_search(query: str, max_results: int = 5) -> str:
                 """Recall this employee expert's authoritative company memory."""
                 return json.dumps(
-                    await client.request(
+                    await client.read_task_step(
                         f"tasks/{task_id}/memory/search",
                         {"query": query, "max_results": max_results},
                     ),
@@ -611,7 +688,7 @@ class EnterpriseRuntime:
             async def memory_get(path: str) -> str:
                 """Read a virtual memory path returned by company memory_search."""
                 return json.dumps(
-                    await client.request(f"tasks/{task_id}/memory/get", {"path": path}),
+                    await client.read_task_step(f"tasks/{task_id}/memory/get", {"path": path}),
                     ensure_ascii=False,
                 )
 
@@ -632,9 +709,11 @@ class EnterpriseRuntime:
             async def search_knowledge(query: str, k: int = 8) -> str:
                 """Search selected company knowledge bases using employee permissions."""
                 return str(
-                    (await client.request(f"tasks/{task_id}/knowledge", {"query": query, "k": k}))[
-                        "content"
-                    ]
+                    (
+                        await client.read_task_step(
+                            f"tasks/{task_id}/knowledge", {"query": query, "k": k}
+                        )
+                    )["content"]
                 )
 
             async def save_company_generation(
@@ -642,7 +721,11 @@ class EnterpriseRuntime:
             ) -> str:
                 try:
                     target = await offload(
-                        project_media_path, project, filename, backend.previous_roots, write=True
+                        project_media_path,
+                        project,
+                        filename,
+                        backend.previous_roots,
+                        write=True,
                     )
                 except (OSError, ValueError) as exc:
                     raise ToolException("output_path_conflict") from exc
@@ -852,7 +935,7 @@ class EnterpriseRuntime:
 
             instructions = (
                 snapshot["instructions"]
-                + f"\nEnterprise execution: project={project}; selected source folder={project if task.get('project_id') else self.workspace}; Python={sys.executable}. Shell commands run with the current employee OS permissions. Preserve source files. Never overwrite or delete without user authorization. Do not upload raw media for local processing. Personal memory is provided by the company memory service through memory_search/memory_get/remember. Automatic recall contains durable saved memories; use memory_search and memory_get for details from earlier conversations. Historical assistant statements do not describe current tool availability or current task results. Project documents are project files and are not loaded as personal memory. Expert bootstrap is already complete. Company expert skills are cached at {cache}. Only this task's granted company tools are available. Team delegation and external connectors are unavailable."
+                + f"\nEnterprise execution: project={project}; selected source folder={project if task.get('project_id') else self.workspace}; Python={sys.executable}. Shell commands run with the current employee OS permissions. Preserve source files. Never overwrite or delete without user authorization. Do not upload raw media for local processing. Personal memory is provided by the company memory service through memory_search/memory_get/remember. Automatic recall contains durable saved memories; use memory_search and memory_get for details from earlier conversations. Historical assistant statements do not describe current tool availability or current task results. Project documents are project files and are not loaded as personal memory. Expert bootstrap is already complete. Company expert skills are cached at {cache}. Only this task's granted company tools are available. For connector requests use the MCP tools selected for this turn."
             )
             if task.get("project_previous_roots"):
                 instructions += (
@@ -931,37 +1014,32 @@ class EnterpriseRuntime:
                 model_profiles=snapshot.get("model_profiles"),
                 runtime_settings=snapshot.get("runtime_settings"),
             )
-            config = HarnessAgentConfig(
+            runtime_settings = snapshot.get("runtime_settings") or {}
+            default_model = request.get("model") or snapshot["default_model"]
+            default_limit = company_model_profile(
+                (snapshot.get("model_profiles") or {}).get(default_model, {}),
+                runtime_settings,
+            ).get("max_input_tokens", 128_000)
+            recursion_limit = agent_recursion_limit(runtime_settings) or 200
+            config = RuntimeEngineConfig(
                 name=snapshot["name"],
                 workspace_dir=project,
-                backend=CompositeBackend(
+                backend=CompositeWorkspaceBackend(
                     default=backend,
                     routes={
-                        "/.runtime/": FilesystemBackend(
+                        "/.runtime/": LocalWorkspaceBackend(
                             root_dir=self.state / "threads" / thread / "context-cache",
                             virtual_mode=True,
                         ),
-                        "/company-skills/": FilesystemBackend(root_dir=cache, virtual_mode=True),
+                        "/company-skills/": LocalWorkspaceBackend(
+                            root_dir=cache, virtual_mode=True, read_only=True
+                        ),
                     },
                     artifacts_root="/.runtime/",
                 ),
-                skills_dir=["/company-skills/skills"],
-                providers=factory.provider_configs(),
-                default_model=request.get("model") or snapshot["default_model"],
+                model_factory=factory,
+                default_model=default_model,
                 checkpointer=saver,
-                memory=[],
-                memory_enabled=False,
-                session_log_enabled=False,
-                bootstrap_enabled=False,
-                subagents_auto_load=False,
-                subagents=[],
-                web_search_tools=False,
-                ask_user_enabled=False,
-                # CompanyToolGuard uses the same rules, with per-call native
-                # decisions rather than a shared graph interrupt resume value.
-                tool_guard_enabled=False,
-                model_retry_enabled=False,
-                media_offload_enabled=False,
                 tools_disabled=frozenset(
                     {
                         "task",
@@ -972,6 +1050,7 @@ class EnterpriseRuntime:
                         "env_file_read",
                         "env_file_write",
                         "send_file_to_user",
+                        *snapshot.get("tools_disabled", []),
                     }
                 ),
                 tools=[
@@ -984,41 +1063,45 @@ class EnterpriseRuntime:
                         for key, tool in capability_tools.items()
                         if snapshot.get("capabilities", {}).get(key, False)
                     ],
+                    *mcp_tools,
                     send_local_file,
                     load_company_skill,
                 ],
                 middleware=[
                     CompanyCapabilitiesMiddleware(capabilities=snapshot.get("capabilities", {})),
-                    CompanyToolGuard(self.steering.approvals, thread, self.emit),
+                    CompanyToolGuard(self.steering.approvals, thread, self.emit, mcp_names),
                     CompanyMemoryMiddleware(client, task_id),
-                    ModelRetryMiddleware(
+                    ContextCompactor(
+                        archive_dir=self.state / "threads" / thread / "context-cache",
+                        max_input_tokens=default_limit,
+                    ),
+                    EngineModelRetryMiddleware(
                         max_retries=3,
                         initial_delay=1.0,
                         max_delay=10.0,
                         retry_on=lambda exc: isinstance(exc, CompanyModelError) and exc.retryable,
-                        on_failure="error",
                     ),
                     ReceiptMiddleware(
                         OperationJournal(self.state / "threads" / thread / "operations"),
                         saver,
                         authorize,
+                        mcp_names,
+                    ),
+                    ToolFailureTracker(max_consecutive_failures=3),
+                    ToolOutputOffloader(
+                        offload_dir=self.state
+                        / "threads"
+                        / thread
+                        / "context-cache"
+                        / "tool-outputs",
                     ),
                 ],
                 system_prompt=instructions,
+                recursion_limit=recursion_limit,
+                state_dir=self.state,
+                agent_id=task["agent_id"],
             )
-            agent = await offload(
-                HarnessAgent, config, model_factory=factory, agent_id=task["agent_id"]
-            )
-            message = HumanMessage(
-                content=request["text"],
-                id=task_id + "_user",
-                additional_kwargs={INBOUND_ATTACHMENTS_KEY: request["inbound_attachments"]}
-                if request.get("inbound_attachments")
-                else {},
-            )
-            await self.event(
-                task, directory, {"kind": "messages", "messages": messages_to_dict([message])}
-            )
+            agent = await offload(RuntimeEngine, config)
 
             async def watch() -> None:
                 while True:
@@ -1041,6 +1124,7 @@ class EnterpriseRuntime:
             watcher = asyncio.create_task(watch())
 
             async def persist_steer(steer_message: HumanMessage) -> None:
+                interrupted.clear()
                 # Commit the preceding segment before inserting its next user row.
                 await self.event(
                     task,
@@ -1067,16 +1151,24 @@ class EnterpriseRuntime:
             stream_options = apply_agent_runtime_to_stream_request(
                 {
                     "conversation_mode": request.get("conversation_mode") or "craft",
-                    "configurable": {"conversation_mode_extra_read_tools": ["send_local_file"]},
+                    "configurable": {
+                        "conversation_mode_extra_read_tools": [
+                            "send_local_file",
+                            "search_knowledge",
+                            "memory_search",
+                            "memory_get",
+                            "company_web_search",
+                        ]
+                    },
                 },
                 stream_settings,
             )
-            self.steering.approvals.begin(thread, request.get("hitl_policy"))
             async for chunk in self.steering.stream(
                 agent, thread, message, persist_steer, options=stream_options
             ):
                 ui_chunk = project_ui_chunk(chunk)
                 if ui_chunk is not None:
+                    interrupted.observe(ui_chunk)
                     self.emit({"event": "chunk", "thread_id": thread, "data": ui_chunk})
             messages = await agent.aget_history(thread)
             await self.event(
@@ -1132,14 +1224,28 @@ class EnterpriseRuntime:
                 # event() leaves a durable pending receipt for reconnection;
                 # keep the original failure if the company is unreachable.
                 with contextlib.suppress(Exception):
+                    history = await agent.aget_history(thread)
                     await self.event(
                         task,
                         directory,
                         {
                             "kind": "messages",
-                            "messages": messages_to_dict(await agent.aget_history(thread)),
+                            "messages": messages_to_dict(history),
                         },
                     )
+                    if status == "cancelled" and (content := interrupted.remaining(history)):
+                        anchor = next(
+                            (item.id for item in reversed(history) if item.id), message.id
+                        )
+                        await self.event(
+                            task,
+                            directory,
+                            {
+                                "kind": "interrupted_output",
+                                "after_message_id": anchor,
+                                "content": content,
+                            },
+                        )
                     if sent_files:
                         artifacts = list(sent_files.values())
                         await self.event(
@@ -1203,6 +1309,7 @@ class EnterpriseRuntime:
                         {
                             "event": "done",
                             "thread_id": thread,
+                            "task_id": task_id,
                             "status": status,
                             "sync_state": task["sync_state"],
                             "error": error,

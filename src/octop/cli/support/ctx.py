@@ -59,6 +59,21 @@ def json_output_enabled() -> bool:
     return bool(_root_obj().get("json_out", False))
 
 
+def require_personal_cli_execution() -> None:
+    from locale import getlocale
+
+    from octop.infra.backend.isolation import require_personal_server_execution
+    from octop.infra.errors import OctopError
+    from octop.infra.utils.env_file import apply_env_file, env_file_path
+    from octop.infra.utils.paths import PathLayout
+
+    apply_env_file(env_file_path(PathLayout.from_env().root))
+    try:
+        require_personal_server_execution()
+    except OctopError as exc:
+        raise click.ClickException(exc.localized_message(getlocale()[0] or "en")) from exc
+
+
 def require_agent(agent_id: str | None) -> str:
     """Resolve agent id or exit with code 2."""
     aid = resolve_agent(agent_id)

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Security
 from fastapi.responses import StreamingResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field
 
 from octop.api.deps import get_server
@@ -21,10 +22,16 @@ from octop.infra.company_runtime.service import (
     denied,
     model_failure,
 )
-from octop.infra.db.repos.company_runtime import RuntimeConflict
+from octop.infra.db.repos.company_runtime import RuntimeConflict, encode
 from octop.infra.utils.asyncio import offload
 
 router = APIRouter(prefix="/company-runtime")
+_device_credential = APIKeyHeader(
+    name="X-Octop-Device-Credential",
+    scheme_name="CompanyDevice",
+    description="Credential issued to a paired employee desktop.",
+    auto_error=False,
+)
 ID = r"^[A-Za-z0-9_-]{1,128}$"
 
 
@@ -38,6 +45,8 @@ class Capabilities(Document):
     execution: str = "desktop"
     features: list[str] = [
         "model_stream",
+        "model_stream_resume_v1",
+        "desktop_mcp_v1",
         "remote_checkpoints",
         "checkpoint_batches",
         "memory",
@@ -50,13 +59,17 @@ class Capabilities(Document):
     ]
 
 
-async def service(request: Request, server: Any = Depends(get_server)) -> CompanyRuntimeService:
+async def service(
+    request: Request,
+    server: Any = Depends(get_server),
+    credential: str | None = Security(_device_credential),
+) -> CompanyRuntimeService:
     if not server.services.config.company_runtime_enabled:
         raise denied("company_runtime_disabled", 404)
     identity = await offload(
         authenticate_company_device,
         server.services,
-        request.headers.get("x-octop-device-credential", ""),
+        credential or "",
         request.headers.get("origin"),
     )
     return CompanyRuntimeService(server, identity)
@@ -68,12 +81,102 @@ async def service(request: Request, server: Any = Depends(get_server)) -> Compan
     summary="Negotiate company desktop runtime capabilities",
 )
 async def capabilities(svc: CompanyRuntimeService = Depends(service)) -> Capabilities:
-    del svc
-    return Capabilities()
+    result = Capabilities()
+    if svc.services.repos.db.dialect == "postgresql":
+        result.features.append("desktop_schedules_v1")
+    return result
 
 
 class ProjectIdentity(Document):
     installation_token: str = Field(min_length=32, max_length=256)
+
+
+class ScheduleBinding(ProjectIdentity):
+    approval_id: str = Field(
+        pattern=r"^[0-9a-f]{32}$", description="Random nonce for this native approval."
+    )
+    cron_id: str = Field(pattern=ID)
+    project_id: str = Field(pattern=ID)
+    agent_id: str = Field(pattern=ID)
+    prompt: str = Field(min_length=1, max_length=2000)
+    trigger: str = Field(min_length=1, max_length=512)
+    model: str | None = None
+    fresh_thread: bool = False
+
+
+class BoundSchedule(Document):
+    binding_id: str
+
+
+class DueSchedule(BoundSchedule):
+    cron_id: str
+    task_id: str
+    thread_id: str
+
+
+class RevokeSchedule(ProjectIdentity):
+    cron_id: str = Field(pattern=ID)
+    binding_id: str = Field(pattern=ID)
+
+
+class ScheduleReport(ProjectIdentity):
+    task_id: str = Field(pattern=ID)
+    status: Literal["unknown", "error"]
+
+
+@router.post(
+    "/schedules/bind",
+    response_model=BoundSchedule,
+    summary="Approve a timer on this desktop",
+    description="Bind the saved expert task to this installation and project after native confirmation. The instructions and schedule must match the current job.",
+)
+async def bind_schedule(
+    body: ScheduleBinding, svc: CompanyRuntimeService = Depends(service)
+) -> BoundSchedule:
+    projects = CompanyProjectService(svc, body.installation_token)
+    binding = await projects.bind_schedule(
+        body.cron_id,
+        body.project_id,
+        body.agent_id,
+        body.prompt,
+        body.trigger,
+        body.model,
+        body.fresh_thread,
+        body.approval_id,
+    )
+    return BoundSchedule(binding_id=binding)
+
+
+@router.post(
+    "/schedules/due",
+    response_model=list[DueSchedule],
+    summary="List this desktop's pending timers",
+    description="Return identifiers for the latest unexpired occurrence of each approved job. The desktop reads instructions and project permissions from its own catalog.",
+)
+async def due_schedules(
+    body: ProjectIdentity, svc: CompanyRuntimeService = Depends(service)
+) -> Any:
+    return await CompanyProjectService(svc, body.installation_token).pending_schedules()
+
+
+@router.post("/schedules/revoke", summary="Revoke a timer's desktop binding")
+async def revoke_schedule(
+    body: RevokeSchedule, svc: CompanyRuntimeService = Depends(service)
+) -> bool:
+    await CompanyProjectService(svc, body.installation_token).revoke_schedule(
+        body.cron_id, body.binding_id
+    )
+    return True
+
+
+@router.post("/schedules/report", summary="Record a local timer that could not start")
+async def report_schedule(
+    body: ScheduleReport, svc: CompanyRuntimeService = Depends(service)
+) -> bool:
+    await CompanyProjectService(svc, body.installation_token).report_schedule(
+        body.task_id, body.status
+    )
+    return True
 
 
 class ProjectQuery(ProjectIdentity):
@@ -268,6 +371,11 @@ class StartTask(Document):
     reasoning_mode: Literal["auto", "enabled", "disabled"] | None = None
     reasoning_effort: str | None = Field(default=None, max_length=64)
     conversation_mode: Literal["ask", "plan", "craft"] | None = None
+    mcp_servers: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+        default_factory=list,
+        max_length=64,
+        description="Company MCP connectors selected for this turn",
+    )
     hitl_policy: dict[str, Any] | None = None
     knowledge_base_ids: list[str] = Field(default_factory=list, max_length=100)
     installation_token: str = Field(min_length=32, max_length=256)
@@ -322,6 +430,7 @@ async def transition(
     await svc.task(task_id)
     try:
         await offload(svc.repo.transition, task_id, body.status)
+        await svc.server.company_model_streams.cancel(task_id)
     except RuntimeConflict as exc:
         raise denied(str(exc)) from exc
     return body
@@ -403,6 +512,12 @@ async def checkpoint(
 
 
 class ModelRequest(Document):
+    stream_id: str | None = Field(
+        default=None,
+        pattern=r"^[a-f0-9]{32}$",
+        description="Stable ID for one resumable model invocation",
+    )
+    after: int = Field(default=0, ge=0, description="Last complete frame received on this stream")
     model: str = Field(max_length=512)
     messages: list[dict[str, Any]] = Field(max_length=10000)
     tools: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
@@ -411,24 +526,62 @@ class ModelRequest(Document):
 @router.post(
     "/tasks/{task_id}/model",
     response_class=StreamingResponse,
-    summary="Stream company model output; supplier credentials remain server-side",
+    summary="Stream a company model response to the employee desktop",
+    description="A negotiated stream ID and frame cursor reattach to the original provider invocation.",
+    responses={200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}}},
 )
 async def model(
     task_id: str, body: ModelRequest, svc: CompanyRuntimeService = Depends(service)
 ) -> StreamingResponse:
-    await svc.task(task_id, active=True)
+    if body.after and not body.stream_id:
+        raise denied("company_model_stream_id_required", 422)
+    if body.stream_id:
+        await svc.authorize_model_stream(task_id, body.model)
+    else:
+        await svc.task(task_id, active=True)
 
-    async def stream() -> AsyncIterator[str]:
+    payload = body.model_dump(exclude={"stream_id", "after"})
+
+    async def stream() -> AsyncGenerator[str, None]:
         try:
-            async with aclosing(svc.model(task_id, body.model_dump())) as chunks:
+            async with aclosing(svc.model(task_id, payload)) as chunks:
                 async for chunk in chunks:
                     yield chunk
         except Exception as exc:
             yield json.dumps(model_failure(exc)) + "\n"
 
+    output: AsyncIterator[str] = stream()
+    if body.stream_id:
+        output = svc.server.company_model_streams.read(
+            svc.repo, task_id, body.stream_id, body.after, encode(payload), stream
+        )
     return StreamingResponse(
-        stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
+        output, media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
     )
+
+
+class McpCall(Document):
+    name: str = Field(pattern=r"^mcp_[a-zA-Z0-9_-]{1,60}$")
+    arguments: dict[str, Any]
+    operation_id: str = Field(pattern=ID, description="Stable key for one approved tool call")
+
+
+class McpResult(Document):
+    content: str | list[Any]
+
+
+@router.post(
+    "/tasks/{task_id}/mcp",
+    response_model=McpResult,
+    summary="Invoke an employee-selected company MCP tool",
+    description="Rechecks the device, task and current connector access. Repeating a completed operation returns its saved result.",
+)
+async def call_mcp(
+    task_id: str, body: McpCall, svc: CompanyRuntimeService = Depends(service)
+) -> Any:
+    from octop.infra.company_runtime.mcp import invoke_tool
+
+    return await invoke_tool(svc, task_id, body.name, body.arguments, body.operation_id)
 
 
 class MemoryRequest(Document):
@@ -611,6 +764,8 @@ async def recover(
         )
     except RuntimeConflict as exc:
         raise denied(str(exc), 404 if str(exc) == "task_not_found" else 409) from exc
+    if task["status"] == "unknown":
+        await svc.server.company_model_streams.cancel(task_id)
     return {key: task[key] for key in TaskStatus.model_fields}
 
 

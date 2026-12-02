@@ -6,7 +6,7 @@ Administrators build and upgrade the Octop Enterprise server from this repositor
 
 ## Routine permission and feature configuration
 
-After an administrator saves an employee's role, permissions or policy, the system notifies that employee automatically. After saving model access or other feature settings, the administrator can switch to the **App Updates** tab under **Admin → Application Settings** and publish a notice in the **Employee client configuration updates** area.
+After an administrator saves an employee's role, permissions or policy, the system notifies that employee automatically. After saving model access or other feature settings, the administrator can switch to the **Client configuration** tab under **Admin → Application Settings** and publish a notice in the **Employee client configuration updates** area.
 
 When an employee receives **Company configuration update**, they select **Update settings** when no task is executing or being prepared, no tool approval is pending, no local message is being edited, no attachment is uploading, no attachment is unsent or message queued, and no recording, transcription, browser recording or playback is in progress. The app refreshes the current interface, keeps the site sign-in state and saved drafts, and does not require restarting the client. The server always checks requests against the latest permissions; a delayed refresh does not retain revoked permissions. Manually hidden menus are not forced open by new grants.
 

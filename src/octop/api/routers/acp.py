@@ -14,12 +14,12 @@ from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel, Field
 
 from octop.api.common.agent import assert_agent_owner as _assert_agent_owner
-from octop.api.deps import current_user, get_server, require_admin
+from octop.api.deps import current_user, get_server, require_admin, require_legacy_workspace
 from octop.infra.errors import ErrorCode, OctopError
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_legacy_workspace)])
 
 _BUILTIN_RUNNERS = frozenset(
     {"opencode", "codebuddy", "claude_code", "codex", "kimi_code", "cursor_cli", "pi"}

@@ -1,67 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
-
-const state = vi.hoisted(() => ({
-  user: { role: "user", permissions: [] as string[] },
-  getUpdateStatus: vi.fn(),
-  restartService: vi.fn(),
-  applyUpdate: vi.fn(),
-}));
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
-vi.mock("../../hooks/useCurrentUser", () => ({
-  useCurrentUser: () => state.user,
-}));
-vi.mock("../../api/modules/update", () => ({ updateApi: state }));
-vi.mock("../../pwa", () => ({ applyUpdate: state.applyUpdate }));
-
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { dismissUpdate, notifyUpdateReady } from "../../pwa";
 import PwaUpdatePrompt from ".";
 
-describe("managed update prompts", () => {
-  beforeEach(() => {
-    vi.stubEnv("VITE_DESKTOP_BUNDLE", "");
-    state.user = { role: "user", permissions: [] };
-    state.getUpdateStatus
-      .mockReset()
-      .mockResolvedValue({ service_mode: "systemd" });
-    state.restartService.mockReset();
-    state.applyUpdate.mockReset();
-  });
-  afterEach(() => {
-    cleanup();
-    delete window.__octopRuntime;
-    vi.unstubAllEnvs();
-  });
+afterEach(() => {
+  cleanup();
+  dismissUpdate();
+  vi.unstubAllEnvs();
+});
 
-  it.each(["employee", "desktop admin", "bundled admin"])(
-    "hides updates for %s",
-    async (mode) => {
-      if (mode !== "employee") state.user.role = "admin";
-      if (mode === "desktop admin")
-        Object.defineProperty(window, "__octopRuntime", {
-          value: { version: 1 },
-          configurable: true,
-        });
-      if (mode === "bundled admin") vi.stubEnv("VITE_DESKTOP_BUNDLE", "1");
-      render(<PwaUpdatePrompt />);
-      await act(async () => {
-        window.dispatchEvent(new CustomEvent("pwa:update-ready"));
-      });
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(state.getUpdateStatus).not.toHaveBeenCalled();
-      expect(state.restartService).not.toHaveBeenCalled();
-      expect(state.applyUpdate).not.toHaveBeenCalled();
-    },
-  );
+it("remembers a waiting worker discovered before the workspace opens", () => {
+  notifyUpdateReady();
+  render(<PwaUpdatePrompt />);
+  expect(screen.getByRole("button", { name: "pwa.updateNow" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "pwa.later" }));
+  expect(screen.queryByRole("button", { name: "pwa.updateNow" })).toBeNull();
+  cleanup();
+  render(<PwaUpdatePrompt />);
+  expect(screen.queryByRole("button", { name: "pwa.updateNow" })).toBeNull();
+});
 
-  it("retains browser updates for an authorized administrator", async () => {
-    state.user.role = "admin";
-    render(<PwaUpdatePrompt />);
-    await act(async () => {
-      window.dispatchEvent(new CustomEvent("pwa:update-ready"));
-    });
-    expect(screen.getByRole("alert")).toBeTruthy();
-    expect(state.getUpdateStatus).toHaveBeenCalledOnce();
-  });
+it("keeps installed desktop clients on their packaged page", () => {
+  vi.stubEnv("VITE_DESKTOP_BUNDLE", "1");
+  notifyUpdateReady();
+  render(<PwaUpdatePrompt />);
+  expect(screen.queryByRole("button", { name: "pwa.updateNow" })).toBeNull();
 });

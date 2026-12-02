@@ -19,7 +19,6 @@ interface ChatSidebarPanelProps {
   isSidebarResizing?: boolean;
   sidebarElRef?: RefObject<HTMLDivElement>;
   agents: OctopAgent[];
-  historyAgents: OctopAgent[];
   sessions: Session[];
   activeThreadId: string | null;
   resolvedAgentId: string | null | undefined;
@@ -56,7 +55,6 @@ export default function ChatSidebarPanel({
   isSidebarResizing = false,
   sidebarElRef,
   agents,
-  historyAgents,
   sessions,
   activeThreadId,
   resolvedAgentId,
@@ -134,10 +132,7 @@ export default function ChatSidebarPanel({
       threadId={activeThreadId}
       onNewChat={onNewChatWithAgent}
       onSelect={onSelectSession}
-      serverHistory={
-        <SessionList {...sessionListProps} agents={historyAgents} historyMode />
-      }
-      onOpenServerHistory={onRefreshSessions}
+      onRefreshWebHistory={onRefreshSessions}
     >
       {compactSessions ?? <SessionList {...sessionListProps} agents={agents} />}
     </ProjectNavigation>

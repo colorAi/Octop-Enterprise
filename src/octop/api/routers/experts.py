@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from octop.api.common.agent import require_agent_owner_row, user_owns_agent
 from octop.api.common.agent_runtime import AgentRuntimeFields, runtime_field_updates
+from octop.api.common.skillhub import require_public_skillhub
 from octop.api.common.validators import assert_user_backend_root_dirs
 from octop.api.deps import current_user, get_server
 from octop.infra.agents.experts.avatar import (
@@ -245,6 +246,8 @@ def _composer_apply(
     server: Any,
 ) -> tuple[ComposerWorkspacePatch, tuple[tuple[str, Any], ...], ComposerApplyReport]:
     patch, copies = _composer_plan_from_body(body)
+    if patch.hub_skills:
+        require_public_skillhub(server, user)
     report = ComposerApplyReport()
     resolved = _resolve_composer_copies(copies, user=user, server=server, report=report)
     return patch, resolved, report
@@ -712,9 +715,11 @@ async def list_experts(
 async def list_expert_hub(
     q: str = "",
     scene: str = "",
-    _: Any = Depends(current_user),
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """List SkillHub skillsets as market expert cards, optionally filtered by scene."""
+    require_public_skillhub(server, user)
     try:
         items, scenes = await asyncio.to_thread(browse_skillsets, q, scene=scene)
     except SkillHubMarketError as exc:
@@ -732,9 +737,11 @@ async def list_expert_hub(
 )
 async def get_expert_hub_item(
     slug: str,
-    _: Any = Depends(current_user),
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """SkillHub market detail, including workflow prompt and default quick prompts."""
+    require_public_skillhub(server, user)
     try:
         item = await asyncio.to_thread(fetch_skillset, slug)
     except SkillHubMarketError as exc:
@@ -755,6 +762,7 @@ async def install_expert_hub_item(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Create an agent from a SkillHub skillset-backed expert template."""
+    require_public_skillhub(server, user)
     assert server.app_runtime is not None
     assert_user_backend_root_dirs(
         user,
@@ -906,6 +914,7 @@ async def create_agent_from_expert(
     patch, copies, report = _composer_apply(body, user=user, server=server)
     row = await server.app_runtime.agent_registry.create(
         spec,
+        actor=user.username,
         defer_bootstrap=True,
         workspace_initializer=_composer_initializer(
             patch,

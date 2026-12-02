@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DesktopRuntimeBridge } from "../api/desktopRuntime";
 import { getDesktopProjectSnapshot } from "../api/desktopProjects";
+import { OPEN_WORKSPACE_SETTINGS } from "../api/desktopWorkspace";
 import {
   DesktopProjectsProvider,
   useDesktopProjects,
@@ -15,6 +16,40 @@ vi.mock("./DesktopWorkspaceContext", () => ({
 afterEach(() => {
   delete window.__octopRuntime;
   workspace.state.owner_user_id = 1;
+  workspace.state.state = "online";
+});
+it("takes a disconnected folder choice to connection settings", async () => {
+  workspace.state.state = "unpaired";
+  const choose = vi.fn();
+  window.__octopRuntime = {
+    projects: { choose },
+  } as unknown as DesktopRuntimeBridge;
+  const opened = vi.fn();
+  window.addEventListener(OPEN_WORKSPACE_SETTINGS, opened);
+  try {
+    const { result } = renderHook(() => useDesktopProjects(), {
+      wrapper: DesktopProjectsProvider,
+    });
+    await act(async () => {
+      await result.current.choose();
+    });
+    expect(opened).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener(OPEN_WORKSPACE_SETTINGS, opened);
+  }
+});
+it("releases the folder controls if the device disconnects while loading projects", async () => {
+  window.__octopRuntime = {
+    projects: { status: () => new Promise(() => {}) },
+  } as unknown as DesktopRuntimeBridge;
+  const { result, rerender } = renderHook(() => useDesktopProjects(), {
+    wrapper: DesktopProjectsProvider,
+  });
+  await waitFor(() => expect(result.current.busy).toBe(true));
+  workspace.state.state = "disconnected";
+  rerender();
+  expect(result.current.busy).toBe(false);
 });
 it("normalizes project maps from a server without multi-project support", async () => {
   window.__octopRuntime = {

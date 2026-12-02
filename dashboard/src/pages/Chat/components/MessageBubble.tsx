@@ -57,7 +57,6 @@ import {
   isTeamAgent,
   isTeamHostSpeaker as isTeamHostSpeakerId,
 } from "../../../utils/teamAgent";
-import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
 import { accountDisplayName } from "../utils/accountDisplayName";
 import { ProfileAvatar } from "../../Admin/Users/ProfileAvatar";
 import {
@@ -496,6 +495,26 @@ export function ToolDetailsInline({
     </div>
   ) : null;
 
+  if (
+    toolData.resultUnconfirmed ||
+    (!isStreaming && toolData.output === undefined && !toolData.errorCode)
+  ) {
+    const label = (
+      <>
+        {toolData.displayName || toolData.name} ·{" "}
+        {t("chat.toolResultUnconfirmed")}
+      </>
+    );
+    return toolData.output ? (
+      <details>
+        <summary>{label}</summary>
+        <pre>{toolData.output}</pre>
+      </details>
+    ) : (
+      <span>{label}</span>
+    );
+  }
+
   if (isDocked) {
     return (
       <button
@@ -579,13 +598,7 @@ function MessageBubble({
   const user = useCurrentUser();
   const { agents, activeAgent } = useAgent();
   const isTeamRoom = isTeamAgent(activeAgent);
-  const speakerId =
-    rewritePeerSpeakerId(
-      activeAgent?.agent_id,
-      message.speakerAgentId || agentId,
-    ) ||
-    message.speakerAgentId ||
-    agentId;
+  const speakerId = message.speakerAgentId || agentId;
   const isTeamHostSpeaker = isTeamHostSpeakerId(
     isTeamRoom,
     speakerId,

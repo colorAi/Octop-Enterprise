@@ -473,3 +473,22 @@ async def test_agent_failure_projects_the_prompt(tmp_path: Path) -> None:
     assert "记得喝水" in page[0].message_json
     assert "先查一下" in page[1].message_json
     db.close()
+
+
+@pytest.mark.asyncio
+async def test_enterprise_fixed_reminder_notifies_without_an_expert_runtime():
+    session = _session(channel_type=ThreadRegistry.CHANNEL_DASHBOARD)
+    gateway, registry, repos = MagicMock(), MagicMock(), MagicMock()
+    gateway.run_in_session = _run_locked
+    gateway.require_session.return_value = session
+    gateway.push_session_text = AsyncMock()
+    gateway.notify_dashboard_push = AsyncMock()
+    repos.db.dialect = "postgresql"
+    repos.user_repo.get.return_value = MagicMock(locale="en")
+    service = CronDeliveryService(gateway=gateway, agent_manager=registry, repos=repos)
+    await service.deliver(_command())
+    registry.get_agent.assert_not_called()
+    registry.execution.cron.assert_not_called()
+    repos.thread_message_repo.append_if_ready.assert_called_once()
+    gateway.push_session_text.assert_awaited_once()
+    gateway.notify_dashboard_push.assert_awaited_once()

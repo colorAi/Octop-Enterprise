@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import type { OctopUser } from "../../api/modules/auth";
+import { DESKTOP_WORKSPACE_READY } from "../../api/desktopWorkspace";
 import type { ClientConfigStatus } from "../../api/modules/clientConfig";
 import {
   CurrentUserProvider,
@@ -210,10 +211,12 @@ describe("company configuration updates", () => {
 
   it("shows newly authorized menus through the employee's existing custom layout", async () => {
     await mount();
-    expect(screen.queryByRole("button", { name: "channels" })).toBeNull();
-    state.status.mockResolvedValue(status("granted", ["browser", "channels"]));
+    expect(screen.queryByRole("button", { name: "connectors" })).toBeNull();
+    state.status.mockResolvedValue(
+      status("granted", ["browser", "connectors"]),
+    );
     await check();
-    expect(screen.getByRole("button", { name: "channels" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "connectors" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "workbench" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "bridge" })).toBeNull();
     await act(async () => {
@@ -222,7 +225,7 @@ describe("company configuration updates", () => {
     expect(state.reload).toHaveBeenCalledOnce();
     state.status.mockResolvedValue(status("revoked", []));
     await check();
-    expect(screen.queryByRole("button", { name: "channels" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "connectors" })).toBeNull();
     expect(screen.queryByRole("button", { name: "workbench" })).toBeNull();
   });
 
@@ -333,6 +336,37 @@ describe("company configuration updates", () => {
       expect(state.info).toHaveBeenCalledWith("clientConfig.busy");
     },
   );
+
+  it("waits for the native bridge when the update notice arrives first", async () => {
+    state.desktop = true;
+    state.status.mockResolvedValue({
+      ...status("new"),
+      resource_update_pending: true,
+    });
+    await mount();
+    const waiting = screen.getByRole("button", {
+      name: "clientConfig.waitingForDesktop",
+    });
+    expect(waiting).toBeDisabled();
+    fireEvent.click(waiting);
+    expect(state.apply).not.toHaveBeenCalled();
+    const refreshStatus = vi.fn().mockResolvedValue({ active_tasks: [] });
+    await act(async () => {
+      window.__octopRuntime = {
+        refreshStatus,
+      } as unknown as typeof window.__octopRuntime;
+      window.dispatchEvent(new Event(DESKTOP_WORKSPACE_READY));
+    });
+    await act(async () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "clientConfig.apply" }),
+      ),
+    );
+    expect(refreshStatus).toHaveBeenCalledOnce();
+    expect(state.apply).toHaveBeenCalledOnce();
+    expect(state.reload).toHaveBeenCalledOnce();
+    expect(state.error).not.toHaveBeenCalled();
+  });
 
   it("checks native work without stopping the app or invoking cancellation", async () => {
     state.desktop = true;

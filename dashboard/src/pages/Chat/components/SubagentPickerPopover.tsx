@@ -1,11 +1,10 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Bot, Info } from "lucide-react";
+import { Bot } from "lucide-react";
 import SearchablePickerPanel, {
   pickerStyles,
 } from "../../../components/ChatPicker/SearchablePickerPanel";
-import { message } from "@/utils/antdMessage";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
 import styles from "../index.module.less";
 
@@ -14,7 +13,6 @@ interface SubagentPickerPopoverProps {
   selectedSlugs: string[];
   onSelect: (subagent: AgentSubagentSummary) => void;
   onNavigateAway?: () => void;
-  remoteManaged?: boolean;
 }
 
 export default function SubagentPickerPopover({
@@ -22,7 +20,6 @@ export default function SubagentPickerPopover({
   selectedSlugs,
   onSelect,
   onNavigateAway,
-  remoteManaged = false,
 }: SubagentPickerPopoverProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -42,24 +39,9 @@ export default function SubagentPickerPopover({
       searchPlaceholder={t("chat.subagentPickerSearch")}
       emptyMessage={t("chat.subagentPickerEmpty")}
       width="compact"
-      footerIcon={
-        remoteManaged ? (
-          <Info size={15} aria-hidden />
-        ) : (
-          <Bot size={15} aria-hidden />
-        )
-      }
-      footerLabel={
-        remoteManaged
-          ? t("chat.remoteExpert.manageOnPeer")
-          : t("chat.subagentPickerManage")
-      }
-      footerMuted={remoteManaged}
+      footerIcon={<Bot size={15} aria-hidden />}
+      footerLabel={t("chat.subagentPickerManage")}
       onFooterClick={() => {
-        if (remoteManaged) {
-          message.info(t("chat.remoteExpert.manageToast"));
-          return;
-        }
         onNavigateAway?.();
         navigate("/personalization/subagents");
       }}

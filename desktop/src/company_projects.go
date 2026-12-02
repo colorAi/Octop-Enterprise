@@ -25,11 +25,11 @@ func (a *App) runtimeAccountCurrent(nonce, base string, epoch uint64) bool {
 // not to the short-lived login device ID or the currently selected project.
 func (a *App) projectStoreLocked(base string) (*companyprojects.Store, error) {
 	identity := a.company.Status()
-	if identity.OwnerUserID <= 0 || identity.ExpiresAt <= time.Now().Unix() ||
+	if identity.InstallationID == "" || identity.OwnerUserID <= 0 || identity.ExpiresAt <= time.Now().Unix() ||
 		(identity.State != "online" && identity.State != "reconnecting") {
 		return nil, errors.New("本地设备未连接公司服务，请在设置中重新连接")
 	}
-	scope := companyStateDir(base, identity.OwnerUserID)
+	scope := companyStateDir(base, identity.OwnerUserID, identity.InstallationID)
 	if a.projectStore != nil && a.projectScope == scope {
 		return a.projectStore, nil
 	}
@@ -37,21 +37,12 @@ func (a *App) projectStoreLocked(base string) (*companyprojects.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = migrateProjectReceipts(store, scope, a.workspacePath, a.workspaceGrant != nil); err != nil {
-		return nil, err
-	}
 	a.projectStore, a.projectScope = store, scope
 	return store, nil
 }
 
 func migrateProjectReceipts(store *companyprojects.Store, state, legacyRoot string, authorized bool) error {
-	type receipt struct {
-		Thread  string `json:"thread_id"`
-		Path    string `json:"project_path"`
-		Started int64  `json:"started_at_ns"`
-		Project string `json:"project_id"`
-	}
-	latest := map[string]receipt{}
+	latest := map[string]companyprojects.TaskReceipt{}
 	files, err := filepath.Glob(filepath.Join(state, "tasks", "*", "task.json"))
 	if err != nil {
 		return err
@@ -61,7 +52,7 @@ func migrateProjectReceipts(store *companyprojects.Store, state, legacyRoot stri
 		if err != nil {
 			return err
 		}
-		var item receipt
+		var item companyprojects.TaskReceipt
 		if json.Unmarshal(data, &item) != nil || item.Thread == "" || item.Path == "" {
 			return errors.New("project_receipt_invalid")
 		}
@@ -74,31 +65,10 @@ func migrateProjectReceipts(store *companyprojects.Store, state, legacyRoot stri
 			latest[item.Thread] = item
 		}
 	}
-	original := store.Snapshot().Current
-	for thread, item := range latest {
-		if item.Project != "" {
-			// Never synthesize a new identity for a lost catalog or silently rebind it.
-			if err := store.Bind(thread, item.Project); err != nil {
-				return errors.New("project_catalog_missing")
-			}
-			continue
-		}
-		recorded := store.Snapshot().Threads[thread] != ""
-		project, err := store.ImportLegacy(thread, item.Path)
-		if err != nil {
-			return err
-		}
-		// Preserve an existing native grant only inside its original canonical root.
-		root, rootErr := filepath.EvalSymlinks(legacyRoot)
-		if !recorded && !project.Authorized && authorized && rootErr == nil && projectContains(root, project.Path) {
-			if _, err := os.Stat(project.Path); err == nil {
-				if _, err = store.Register(project.Path); err != nil {
-					return err
-				}
-			}
-		}
+	if !authorized {
+		legacyRoot = ""
 	}
-	return store.Select(original)
+	return store.MigrateLegacyReceipts(latest, legacyRoot)
 }
 
 func projectRPC(ctx context.Context, process *companyruntime.Process, operation string, project companyprojects.Project, extra map[string]any) (json.RawMessage, error) {
@@ -127,7 +97,7 @@ func (a *App) prepareProjectBrowser(nonce, base string) (*companyprojects.Browse
 		return nil, err
 	}
 	if a.projectBrowser == nil {
-		token, tokenErr := companyprojects.InstallationToken(companyStateDir(base, identity.OwnerUserID))
+		token, tokenErr := companyprojects.InstallationToken(companyStateDir(base, identity.OwnerUserID, identity.InstallationID))
 		if tokenErr != nil {
 			a.companyMu.Unlock()
 			return nil, tokenErr
@@ -151,8 +121,38 @@ func (a *App) prepareProjectBrowser(nonce, base string) (*companyprojects.Browse
 	if err != nil {
 		return nil, err
 	}
-	a.projectSupported = supported
+	if err := a.setProjectModeLocked(supported); err != nil {
+		return nil, err
+	}
 	return browser, nil
+}
+
+// Apply negotiated capabilities before allowing file access through either protocol.
+func (a *App) setProjectModeLocked(supported bool) error {
+	a.projectSupported, a.projectCapabilitiesKnown = supported, true
+	if supported {
+		if a.workspaceGrant != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := a.company.RevokeGrant(ctx, a.workspaceGrant.ID); err != nil {
+				return err
+			}
+			a.workspaceGrant = nil
+		}
+		if _, err := a.projectStoreLocked(a.companyURL); err != nil {
+			return err
+		}
+		a.workspacePath, a.workspaceError = "", ""
+	} else if a.projectStore == nil && a.workspacePath != "" && a.workspaceError == "" && a.workspaceGrant == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		grant, err := a.company.AddGrant(ctx, a.workspacePath, true, true)
+		if err != nil {
+			return err
+		}
+		a.workspaceGrant = &grant
+	}
+	return nil
 }
 
 func (a *App) performProjectAction(nonce, base, method string, raw json.RawMessage) (any, error) {
@@ -542,8 +542,15 @@ func (a *App) projectStartParamsLocked(nonce, base string, raw json.RawMessage) 
 		} else {
 			return nil, errors.New("thread_project_missing")
 		}
+	} else if !a.legacyWorkspaceAllowed() {
+		return nil, errors.New("project_authorization_required")
 	}
 	return json.Marshal(params)
+}
+
+// Only a peer that has explicitly negotiated the old protocol uses single-folder consent.
+func (a *App) legacyWorkspaceAllowed() bool {
+	return a.projectCapabilitiesKnown && !a.projectSupported && a.projectStore == nil && a.workspaceGrant != nil && a.workspaceError == ""
 }
 
 // History previews stay bound to an authorized source root even after switching
@@ -569,7 +576,7 @@ func (a *App) artifactRootLocked(path string) (string, error) {
 			return p.Path, err
 		}
 	}
-	if a.workspaceGrant != nil && projectContains(a.workspacePath, path) {
+	if a.legacyWorkspaceAllowed() && projectContains(a.workspacePath, path) {
 		return a.workspacePath, nil
 	}
 	return "", errors.New("project_authorization_required")

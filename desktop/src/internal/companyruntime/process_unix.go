@@ -48,8 +48,7 @@ func kill(cmd *exec.Cmd) {
 		return
 	}
 	children := descendants(cmd.Process.Pid)
-	// Invalidate every separate child group immediately, then let the worker flush
-	// its cancellation receipts. stdin is already closed, so its reader also exits.
+	// Terminate separate tool groups while their worker is still identifiable.
 	for _, pid := range children {
 		if group, err := syscall.Getpgid(pid); err == nil && group == pid {
 			_ = syscall.Kill(-group, syscall.SIGKILL)

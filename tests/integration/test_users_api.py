@@ -2,6 +2,72 @@
 
 from __future__ import annotations
 
+import pytest
+
+
+async def test_edit_employee_with_retired_permissions(env):
+    c, server, auth = env
+    user = await server.user_manager.create(username="legacy", password="TestPass12", role="user")
+    old_keys = ["browser", "desktop", "mobile", "tls", "update"]
+    server.services.user_repo.set_permissions(user.id, old_keys)
+    path = f"/api/users/{user.id}"
+    assert (await c.get(path, headers=auth)).json()["permissions"] == ["browser"]
+    # An already-open b5 form can still send its cached permission list.
+    response = await c.patch(
+        path, headers=auth, json={"display_name": "Edited", "permissions": old_keys}
+    )
+    assert response.status_code == 200, response.text
+    assert server.services.user_repo.get(user.id).permissions == ["browser"]
+    assert (await c.get(path, headers=auth)).json()["display_name"] == "Edited"
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [{"permissions": ["unknown-key"]}, {"email": "invalid"}, {"avatar_icon": "invalid icon"}],
+)
+async def test_invalid_employee_edit_leaves_profile_unchanged(env, invalid):
+    c, server, auth = env
+    user = await server.user_manager.create(
+        username="employee", password="TestPass12", role="user", display_name="Original"
+    )
+    path = f"/api/users/{user.id}"
+    response = await c.patch(
+        path, headers=auth, json={"display_name": "Edited", "role_name": "Changed", **invalid}
+    )
+    assert response.status_code == 400, response.text
+    saved = (await c.get(path, headers=auth)).json()
+    assert saved["display_name"] == "Original"
+    assert saved["role_name"] != "Changed"
+
+
+async def test_late_model_revision_conflict_rolls_back_employee_edit(env, monkeypatch):
+    from octop.infra.db.repos.user_policies import UserPolicyRepo
+
+    c, server, auth = env
+    user = await server.user_manager.create(
+        username="employee", password="TestPass12", role="user", display_name="Original"
+    )
+    path = f"/api/users/{user.id}"
+    revision = (await c.get(f"{path}/models", headers=auth)).json()["revision"]
+    # Another editor has won the final compare-and-set after initial validation.
+    monkeypatch.setattr(UserPolicyRepo, "compare_and_set", lambda *args, **kwargs: False)
+    response = await c.patch(
+        path,
+        headers=auth,
+        json={
+            "display_name": "Edited",
+            "email": "new@example.com",
+            "permissions": ["browser"],
+            "model_access": {"model_refs": [], "expected_revision": revision},
+        },
+    )
+    assert response.status_code == 409, response.text
+    saved = (await c.get(path, headers=auth)).json()
+    assert (saved["display_name"], saved["email"], saved["permissions"]) == ("Original", None, [])
+    assert not any(
+        r.target == "employee" for r in server.services.audit_repo.query(action="user.set_email")
+    )
+
 
 async def test_create_list_get_delete(env):
     c, srv, auth = env

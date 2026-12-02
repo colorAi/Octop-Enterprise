@@ -14,7 +14,13 @@ from octop.infra.gateway.slash.dispatcher import SlashDispatcher
 
 
 def _processor(*, thread: SimpleNamespace | None) -> GlobalProcessor:
+    from octop.config import DatabaseConfig, OctopConfig
+
     agent_manager = MagicMock()
+    agent_manager.octop_config = OctopConfig(database=DatabaseConfig(driver="sqlite"))
+    agent_manager._repos.user_repo.get.return_value = SimpleNamespace(
+        id=1, role="admin", disabled=False, locale="zh", preferences_json=None
+    )
     agent_manager.merge_turn_mcp_servers = MagicMock(return_value=None)
     agent_manager.get_row = MagicMock(return_value=None)
     agent_manager.default_mcp_servers = MagicMock(return_value=[])

@@ -197,7 +197,7 @@ def test_start_login_persists_pkce_state_and_uses_s256(service: SsoService) -> N
     assert query["code_challenge"]
     assert query["code_challenge_method"] == "S256"
     assert query["redirect_uri"] == "https://octop.example/api/auth/oidc/callback"
-    assert persisted.redirect_after == "/chat"
+    assert persisted.redirect_after == "/"
     assert service._services.sso_repo.take_login_state(query["state"]) is None
 
 

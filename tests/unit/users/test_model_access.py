@@ -1,13 +1,17 @@
+import asyncio
 import json
+import os
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 from octop.config import OctopConfig
 from octop.infra.db.migrate import run_migrations
-from octop.infra.db.pool import SqlitePool
+from octop.infra.db.pool import PostgresPool, SqlitePool
 from octop.infra.db.services import build_shared_services
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.users.manager import UserManager
 from octop.infra.users.model_access import MODEL_ACCESS_POLICY, ModelAccess
 from octop.infra.utils.paths import PathLayout
 
@@ -103,6 +107,43 @@ def test_stale_model_forms_cannot_overwrite_current_assignments(model_env):
         e.access.set(e.employee, ["beta/chat"], "0", actor="admin")
     assert exc.value.status == 409
     assert e.access.get(e.employee)["model_refs"] == ["alpha/chat"]
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+async def test_concurrent_profile_edits_commit_only_the_winning_model_revision(tmp_path, backend):
+    if backend == "postgresql":
+        url = os.environ.get("OCTOP_TEST_DATABASE_URL")
+        if not url:
+            pytest.skip("dedicated PostgreSQL test database required")
+        db = PostgresPool(url)
+    else:
+        db = SqlitePool(tmp_path / "accounts.db")
+    try:
+        run_migrations(db)
+        services = build_shared_services(db=db, paths=PathLayout(tmp_path), config=OctopConfig())
+        username = f"employee-{uuid4().hex}"
+        uid = services.user_repo.create(username=username, role="user")
+
+        async def save(name):
+            return await UserManager(services).edit_profile(
+                uid,
+                {"display_name": name},
+                policies={},
+                knowledge_ids=None,
+                model_access=([], "0"),
+                actor=name,
+            )
+
+        results = await asyncio.gather(save("first"), save("second"), return_exceptions=True)
+        conflicts = [r for r in results if isinstance(r, OctopError) and r.status == 409]
+        assert len(conflicts) == 1
+        audit = [
+            r for r in services.audit_repo.query(action="employee.models") if r.target == str(uid)
+        ]
+        assert len(audit) == 1
+        assert services.user_repo.get(uid).display_name == audit[0].actor
+    finally:
+        db.close()
 
 
 def test_vision_fallback_stays_within_grants_and_disabled_providers_disappear(model_env):

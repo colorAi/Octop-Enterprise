@@ -24,26 +24,36 @@ def read_asset(root: Path, digest: str) -> bytes:
 
 
 async def snapshot_skills(agent: Any, cache: Path) -> list[dict[str, Any]]:
+    return await snapshot_workspace_skills(
+        agent.workspace,
+        await agent.list_skill_summaries(),
+        cache,
+        extra=getattr(getattr(agent, "config", None), "skills_dir", None),
+    )
+
+
+async def snapshot_workspace_skills(
+    workspace: Any, summaries: list[dict[str, Any]], cache: Path, *, extra: Any
+) -> list[dict[str, Any]]:
     from octop.infra.company_runtime.service import denied
     from octop.infra.utils.asyncio import offload
 
     skills: list[dict[str, Any]] = []
     total = 0
-    summaries = await agent.list_skill_summaries()
     for summary in summaries:
         if not summary.get("enabled", True):
             continue
         slug = str(summary.get("slug") or "")
         if not slug or "/" in slug or "\\" in slug or slug.startswith("."):
             continue
-        roots = agent.workspace.skill_catalog_roots(extra=agent.config.skills_dir)
+        roots = workspace.skill_catalog_roots(extra=extra)
         for root, _ in reversed(roots):
             prefix = f"{root.rstrip('/')}/{slug}"
-            content = await agent.workspace.adownload_bytes(prefix + "/SKILL.md")
+            content = await workspace.adownload_bytes(prefix + "/SKILL.md")
             if content is None:
                 continue
             files = [("SKILL.md", content)]
-            listing = await agent.workspace.aglob("**/*", prefix)
+            listing = await workspace.aglob("**/*", prefix)
             if listing and getattr(listing, "truncated", False):
                 raise denied("expert_skill_listing_truncated")
             for entry in (listing.matches or []) if listing else []:
@@ -56,7 +66,7 @@ async def snapshot_skills(agent: Any, cache: Path) -> list[dict[str, Any]]:
                     for p in PurePosixPath(relative).parts
                 ):
                     continue
-                data = await agent.workspace.adownload_bytes(path)
+                data = await workspace.adownload_bytes(path)
                 if data is not None:
                     files.append((relative, data))
             for relative, data in files:

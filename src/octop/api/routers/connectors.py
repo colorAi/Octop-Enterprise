@@ -20,7 +20,6 @@ from octop.i18n import tr
 from octop.infra.auth.sso.redirect_after import sanitize_redirect_after
 from octop.infra.connectors.builder import (
     mcp_server_name,
-    normalize_weiyun_mcp_token,
     validate_create_credentials,
 )
 from octop.infra.connectors.catalog import (
@@ -323,12 +322,6 @@ async def _prepare_credentials(
             extra=extra or None,
         )
         cred_payload.update(exchanged)
-    elif entry.kind == "tencent-weiyun" and entry.auth_kind == "personal_token":
-        raw = str(cred_payload.get("token") or cred_payload.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw)
-        if not token:
-            raise ValueError("token is required")
-        cred_payload = {"token": token}
     return validate_create_credentials(kind, cred_payload)
 
 
@@ -374,10 +367,7 @@ def _credentials_preview(kind: str, creds: dict[str, Any]) -> dict[str, Any]:
         return {}
     preview: dict[str, Any] = {}
     if entry.auth_kind == "personal_token":
-        if entry.kind == "tencent-weiyun":
-            if str(creds.get("token") or "").strip():
-                preview["token_configured"] = True
-        elif str(creds.get("token") or creds.get("access_token") or "").strip():
+        if str(creds.get("token") or creds.get("access_token") or "").strip():
             preview["token_configured"] = True
     elif entry.auth_kind == "oauth2":
         if (
@@ -400,11 +390,6 @@ def _credentials_preview(kind: str, creds: dict[str, Any]) -> dict[str, Any]:
     elif entry.auth_kind == "api_key":
         if str(creds.get("api_key") or "").strip():
             preview["api_key_configured"] = True
-        # Legacy tencent-news instances stored the key as ``cookie``.
-        if kind == "tencent-news" and str(creds.get("cookie") or "").strip():
-            preview["api_key_configured"] = True
-        if kind == "tencent-ima" and creds.get("client_id"):
-            preview["client_id"] = str(creds["client_id"])
         if kind == "feishu-cli" and creds.get("app_id"):
             preview["app_id"] = str(creds["app_id"])
             if str(creds.get("app_secret") or "").strip():
@@ -663,7 +648,7 @@ async def test_custom_mcp(
             ErrorCode.CONNECTOR_INVALID_CREDENTIALS,
             "provide name or server spec to probe",
         )
-    result = await probe_custom_mcp_server(spec)
+    result = await probe_custom_mcp_server(spec, config=server.services.config)
     if body.name:
         try:
             if result.get("oauth", {}).get("available") and not oauth_configured(spec):
@@ -1003,7 +988,7 @@ async def test_instance(
         raw = saved.get(synthetic_name)
         if not isinstance(raw, dict):
             raise OctopError(ErrorCode.CONNECTOR_NOT_FOUND, f"instance {instance_id!r} not found")
-        return await probe_custom_mcp_server(dict(raw))
+        return await probe_custom_mcp_server(dict(raw), config=server.services.config)
 
     repo = server.services.repos.connector_repo
     inst = repo.get(instance_id)

@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 )
@@ -29,10 +31,12 @@ type Project struct {
 }
 
 type Catalog struct {
-	Version  int                `json:"version"`
-	Current  string             `json:"current_project_id"`
-	Projects map[string]Project `json:"projects"`
-	Threads  map[string]string  `json:"threads"`
+	LegacyGrantMigrated bool                `json:"legacy_grant_migrated,omitempty"`
+	Version             int                 `json:"version"`
+	Current             string              `json:"current_project_id"`
+	Projects            map[string]Project  `json:"projects"`
+	Threads             map[string]string   `json:"threads"`
+	Schedules           map[string]Schedule `json:"schedules,omitempty"`
 }
 
 type Store struct {
@@ -76,7 +80,8 @@ func Open(filename string) (*Store, error) {
 }
 
 func clone(c Catalog) Catalog {
-	n := Catalog{Version: c.Version, Current: c.Current, Projects: map[string]Project{}, Threads: map[string]string{}}
+	n := Catalog{Version: c.Version, Current: c.Current, LegacyGrantMigrated: c.LegacyGrantMigrated, Projects: map[string]Project{}, Threads: map[string]string{}}
+	n.Schedules = maps.Clone(c.Schedules)
 	for k, v := range c.Projects {
 		v.PreviousPaths = append([]string(nil), v.PreviousPaths...)
 		n.Projects[k] = v
@@ -452,41 +457,104 @@ func checkedProject(p Project) (Project, error) {
 	return p, nil
 }
 
-// ImportLegacy records the exact path from an existing local task receipt. It
-// never creates a directory or grants permission; reauthorization is explicit.
-func (s *Store) ImportLegacy(thread, path string) (Project, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if thread == "" || !filepath.IsAbs(path) {
-		return Project{}, errors.New("legacy_project_invalid")
+// TaskReceipt identifies the project used by an existing local task.
+type TaskReceipt struct {
+	Thread  string `json:"thread_id"`
+	Path    string `json:"project_path"`
+	Started int64  `json:"started_at_ns"`
+	Project string `json:"project_id"`
+}
+
+func storedAt(p Project, path string) bool {
+	if sameDirectory(p.Path, path) {
+		return true
 	}
-	root, err := canonicalDestination(path)
-	if err != nil {
-		return Project{}, err
+	for _, previous := range p.PreviousPaths {
+		if sameDirectory(previous, path) {
+			return true
+		}
 	}
-	if id, ok := s.data.Threads[thread]; ok {
-		p := s.data.Projects[id]
-		matches := sameDirectory(p.Path, root)
+	return false
+}
+
+// Granting either an ancestor or a descendant can reopen a retired project path.
+func (c Catalog) blocksLegacyGrant(path string) bool {
+	overlaps := func(other string) bool { return contains(path, other) || contains(other, path) }
+	for _, p := range c.Projects {
+		if (p.Hidden || (!p.Authorized && p.Revision > 1)) && overlaps(p.Path) {
+			return true
+		}
 		for _, previous := range p.PreviousPaths {
-			if sameDirectory(previous, root) {
-				matches = true
+			if overlaps(previous) {
+				return true
 			}
 		}
-		if !matches {
-			return Project{}, errors.New("thread_project_conflict")
-		}
-		return p, nil
 	}
+	return false
+}
+
+// Migrate the account's old consent and receipts in one catalog replacement.
+// A retry must keep later selections, relocations and explicit revocations.
+func (s *Store) MigrateLegacyReceipts(latest map[string]TaskReceipt, grantedPath string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	next := clone(s.data)
-	p, err := s.add(&next, root, false, true)
-	if err != nil {
-		return Project{}, err
+	grant := ""
+	if !next.LegacyGrantMigrated && filepath.IsAbs(grantedPath) {
+		if root, err := s.authorizedRoot(grantedPath); err == nil {
+			next.LegacyGrantMigrated = true
+			grant = root
+			if !s.data.blocksLegacyGrant(root) {
+				p, err := s.add(&next, grant, true, true)
+				if err != nil {
+					return err
+				}
+				if next.Current == "" {
+					next.Current = p.ID
+				}
+			}
+		}
 	}
-	next.Threads[thread] = p.ID
-	if err = s.save(next); err != nil {
-		return Project{}, err
+	for thread, receipt := range latest {
+		if receipt.Project != "" {
+			if _, ok := next.Projects[receipt.Project]; !ok {
+				return errors.New("project_catalog_missing")
+			}
+			if old := next.Threads[thread]; old != "" && old != receipt.Project {
+				return errors.New("thread_project_conflict")
+			}
+			next.Threads[thread] = receipt.Project
+			continue
+		}
+		if thread == "" || !filepath.IsAbs(receipt.Path) {
+			return errors.New("legacy_project_invalid")
+		}
+		root, err := canonicalDestination(receipt.Path)
+		if err != nil {
+			return err
+		}
+		p := next.Projects[next.Threads[thread]]
+		if p.ID == "" {
+			p, err = s.add(&next, root, false, true)
+			if err != nil {
+				return err
+			}
+			next.Threads[thread] = p.ID
+		} else if !storedAt(p, root) {
+			return errors.New("thread_project_conflict")
+		}
+		if grant != "" && !p.Authorized && p.Legacy && contains(grant, root) && !s.data.blocksLegacyGrant(root) {
+			if _, err := s.authorizedRoot(root); err == nil {
+				p.Authorized = true
+				p.Revision++
+				next.Projects[p.ID] = p
+			}
+		}
 	}
-	return p, nil
+	if reflect.DeepEqual(s.data, next) {
+		return nil
+	}
+	return s.save(next)
 }
 
 func (s *Store) RememberExpert(id, expert string) error {
@@ -540,6 +608,12 @@ func (s *Store) Update(id, name string, hide, revoke bool) error {
 	if revoke {
 		p.Authorized = false
 		p.Revision++
+		for job, schedule := range next.Schedules {
+			if schedule.ProjectID == id {
+				schedule.Revoked = true
+				next.Schedules[job] = schedule
+			}
+		}
 	}
 	next.Projects[id] = p
 	return s.save(next)

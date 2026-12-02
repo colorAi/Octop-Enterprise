@@ -33,9 +33,16 @@ RUNTIME_MODULES = ("openpyxl", "docx", "pptx", "pypdf", "PIL", "pandas")
 
 def python_source_digest(package: Path) -> str:
     digest = hashlib.sha256()
-    for path in sorted(package.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
+    paths = sorted(
+        {
+            p
+            for pattern in ("*.py", "*.yaml")
+            for p in package.rglob(pattern)
+            if "__pycache__" not in p.parts
+        },
+        key=lambda p: p.relative_to(package).as_posix(),
+    )
+    for path in paths:
         digest.update(path.relative_to(package).as_posix().encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
@@ -49,6 +56,16 @@ def protocol_version(path: Path) -> int:
         ):
             return int(ast.literal_eval(node.value))
     raise ValueError(f"Protocol version missing: {path}")
+
+
+def engine_version(path: Path) -> str:
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "ENGINE_VERSION"
+            for target in node.targets
+        ):
+            return str(ast.literal_eval(node.value))
+    raise ValueError(f"Engine version missing: {path}")
 
 
 def release_identity() -> dict:
@@ -115,7 +132,8 @@ def package_runtime(source: Path, destination: Path, platform: str, arch: str) -
     required = [
         "launch.py",
         "packages/octop/company_runtime.py",
-        "packages/octop_harness/__init__.py",
+        "packages/octop/engine/__init__.py",
+        "packages/octop/engine/rules/dangerous_shell_commands.yaml",
         "runtime/python.exe" if platform == "windows" else "runtime/bin/python3",
         "tools/ffmpeg" + suffix,
         "tools/ffprobe" + suffix,
@@ -124,14 +142,16 @@ def package_runtime(source: Path, destination: Path, platform: str, arch: str) -
     for relative in required:
         if not (source / relative).is_file():
             raise ValueError(f"Missing offline runtime dependency: {source / relative}")
-    for binary in (required[3], "tools/ffmpeg" + suffix, "tools/ffprobe" + suffix):
+    for binary in (required[4], "tools/ffmpeg" + suffix, "tools/ffprobe" + suffix):
         if native_binary_target(source / binary) != (platform, arch):
             raise ValueError(
                 f"Runtime native binary has a different platform or architecture: {binary}"
             )
-    metadata = source / "packages/octop_harness-1.0.3.dist-info/METADATA"
-    if not metadata.is_file() or "Version: 1.0.3\n" not in metadata.read_text():
-        raise ValueError("Runtime requires the locked octop-harness 1.0.3 distribution")
+    if (source / "packages/octop_harness").exists():
+        raise ValueError("Slim client payload must not bundle octop_harness")
+    eng_version = engine_version(source / "packages/octop/engine/__init__.py")
+    if eng_version != "1.1.0":
+        raise ValueError(f"Runtime requires octop.engine 1.1.0, got {eng_version}")
     attestation_file = source / "company-runtime-build.json"
     attestation = json.loads(attestation_file.read_text()) if attestation_file.is_file() else {}
     if attestation:
@@ -146,7 +166,7 @@ def package_runtime(source: Path, destination: Path, platform: str, arch: str) -
                 "Runtime smoke-test record has a different platform, architecture or protocol"
             )
         if (
-            attestation.get("harness_version") != "1.0.3"
+            attestation.get("engine_version") != "1.1.0"
             or attestation.get("smoke_test_passed") is not True
         ):
             raise ValueError("Invalid optional runtime smoke-test record")
@@ -179,7 +199,7 @@ def package_runtime(source: Path, destination: Path, platform: str, arch: str) -
         "protocol_version": release["company_protocol_version"],
         "platform": platform,
         "arch": arch,
-        "harness_version": "1.0.3",
+        "engine_version": eng_version,
         "target_smoke_verified": bool(attestation),
         "files": files,
     }
@@ -201,6 +221,85 @@ def package_runtime(source: Path, destination: Path, platform: str, arch: str) -
     return destination
 
 
+def build_macos_dmg(
+    *,
+    stage: Path,
+    source: Path,
+    build: Path,
+    output: Path,
+    version: str,
+    arches: tuple[str, ...],
+    dmg_label: str,
+    payloads: dict[tuple[str, str], Path],
+    legacy_shell_only: bool,
+    sign_identity: str | None,
+) -> Path:
+    dmgroot = stage / f"dmg-{dmg_label}"
+    app = dmgroot / "Octop.app"
+    macos = app / "Contents/MacOS"
+    resources = app / "Contents/Resources"
+    macos.mkdir(parents=True)
+    resources.mkdir()
+    for arch in arches:
+        if ("darwin", arch) in payloads:
+            shutil.copy2(payloads["darwin", arch], resources / f"Octop-darwin-{arch}.zip")
+    if len(arches) == 1:
+        shutil.copy2(stage / f"Octop-{arches[0]}", macos / "Octop")
+        os.chmod(macos / "Octop", 0o755)
+    else:
+        run(
+            "lipo",
+            "-create",
+            *(stage / f"Octop-{arch}" for arch in arches),
+            "-output",
+            macos / "Octop",
+            cwd=source,
+        )
+    info = plistlib.loads((build / "darwin/Info.plist").read_bytes())
+    info.update(
+        CFBundleVersion=version,
+        CFBundleShortVersionString=version,
+        LSMinimumSystemVersion="13.0",
+        CFBundleGetInfoString="Octop company client",
+    )
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    shutil.copy2(build / "darwin/icons.icns", resources / "icons.icns")
+    os.symlink("/Applications", dmgroot / "Applications")
+    if sign_identity:
+        run(
+            "codesign",
+            "--force",
+            "--options",
+            "runtime",
+            "--timestamp",
+            "--sign",
+            sign_identity,
+            app,
+            cwd=source,
+        )
+        run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app, cwd=source)
+    dmg = (
+        output
+        / f"Octop-company{'-legacy-shell' if legacy_shell_only else ''}-macos-{dmg_label}-{version}.dmg"
+    )
+    run(
+        "hdiutil",
+        "create",
+        "-volname",
+        "Octop Company",
+        "-srcfolder",
+        dmgroot,
+        "-format",
+        "UDZO",
+        dmg,
+        cwd=source,
+    )
+    if sign_identity:
+        run("codesign", "--timestamp", "--sign", sign_identity, dmg, cwd=source)
+    run("hdiutil", "verify", dmg, cwd=source)
+    return dmg
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
@@ -218,6 +317,12 @@ def main() -> None:
     parser.add_argument("--wails", default="wails3")
     parser.add_argument("--sign-identity", help="Optional Developer ID Application identity")
     parser.add_argument("--platform", choices=("all", "darwin", "windows"), default="all")
+    parser.add_argument(
+        "--arch",
+        choices=("all", "arm64", "amd64", "universal"),
+        default="all",
+        help="Target CPU architecture (default builds per-arch installers; 'universal' builds a fat macOS DMG)",
+    )
     args = parser.parse_args()
     if not args.legacy_shell_only and not args.runtime_dir:
         parser.error(
@@ -231,12 +336,13 @@ def main() -> None:
     stage = output.parent / "build-company"
     if stage.exists():
         raise SystemExit(f"Build staging already exists: {stage}; use a fresh output parent")
+    selected_arches = ("arm64", "amd64") if args.arch in ("all", "universal") else (args.arch,)
     payloads: dict[tuple[str, str], Path] = {}
     if not args.legacy_shell_only:
         for platform in ("darwin", "windows"):
             if args.platform not in ("all", platform):
                 continue
-            for arch in ("arm64", "amd64"):
+            for arch in selected_arches:
                 payloads[platform, arch] = package_runtime(
                     (
                         args.runtime_dir / f"{platform}-{arch}"
@@ -284,7 +390,7 @@ def main() -> None:
     common = ["go", "build", "-tags", "production,company", "-trimpath", "-buildvcs=false"]
     artifacts: list[Path] = []
     if args.platform in ("all", "darwin"):
-        for arch in ("arm64", "amd64"):
+        for arch in selected_arches:
             env = dict(
                 os.environ,
                 GOOS="darwin",
@@ -294,67 +400,37 @@ def main() -> None:
                 CGO_LDFLAGS="-mmacosx-version-min=13.0",
             )
             run(*common, "-ldflags=-w -s", "-o", stage / f"Octop-{arch}", cwd=source, env=env)
-        dmgroot = stage / "dmg"
-        app = dmgroot / "Octop.app"
-        macos = app / "Contents/MacOS"
-        resources = app / "Contents/Resources"
-        macos.mkdir(parents=True)
-        resources.mkdir()
-        for arch in ("arm64", "amd64"):
-            if ("darwin", arch) in payloads:
-                shutil.copy2(payloads["darwin", arch], resources / f"Octop-darwin-{arch}.zip")
-        run(
-            "lipo",
-            "-create",
-            stage / "Octop-arm64",
-            stage / "Octop-amd64",
-            "-output",
-            macos / "Octop",
-            cwd=source,
-        )
-        info = plistlib.loads((build / "darwin/Info.plist").read_bytes())
-        info.update(
-            CFBundleVersion=version,
-            CFBundleShortVersionString=version,
-            LSMinimumSystemVersion="13.0",
-            CFBundleGetInfoString="Octop company client",
-        )
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        shutil.copy2(build / "darwin/icons.icns", resources / "icons.icns")
-        os.symlink("/Applications", dmgroot / "Applications")
-        if args.sign_identity:
-            run(
-                "codesign",
-                "--force",
-                "--options",
-                "runtime",
-                "--timestamp",
-                "--sign",
-                args.sign_identity,
-                app,
-                cwd=source,
+        if args.arch == "universal":
+            artifacts.append(
+                build_macos_dmg(
+                    stage=stage,
+                    source=source,
+                    build=build,
+                    output=output,
+                    version=version,
+                    arches=selected_arches,
+                    dmg_label="universal",
+                    payloads=payloads,
+                    legacy_shell_only=args.legacy_shell_only,
+                    sign_identity=args.sign_identity,
+                )
             )
-            run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app, cwd=source)
-        dmg = (
-            output
-            / f"Octop-company{'-legacy-shell' if args.legacy_shell_only else ''}-macos-universal-{version}.dmg"
-        )
-        run(
-            "hdiutil",
-            "create",
-            "-volname",
-            "Octop Company",
-            "-srcfolder",
-            dmgroot,
-            "-format",
-            "UDZO",
-            dmg,
-            cwd=source,
-        )
-        if args.sign_identity:
-            run("codesign", "--timestamp", "--sign", args.sign_identity, dmg, cwd=source)
-        run("hdiutil", "verify", dmg, cwd=source)
-        artifacts.append(dmg)
+        else:
+            for arch in selected_arches:
+                artifacts.append(
+                    build_macos_dmg(
+                        stage=stage,
+                        source=source,
+                        build=build,
+                        output=output,
+                        version=version,
+                        arches=(arch,),
+                        dmg_label=arch,
+                        payloads=payloads,
+                        legacy_shell_only=args.legacy_shell_only,
+                        sign_identity=args.sign_identity,
+                    )
+                )
     if args.platform in ("all", "windows"):
         nsis = build / "windows/nsis"
         run(
@@ -379,6 +455,8 @@ def main() -> None:
             cwd=source,
         )
         for arch, suffix in (("amd64", "X64"), ("arm64", "ARM64")):
+            if arch not in selected_arches:
+                continue
             webview = (
                 args.webview2_dir.resolve() / f"MicrosoftEdgeWebView2RuntimeInstaller{suffix}.exe"
             )

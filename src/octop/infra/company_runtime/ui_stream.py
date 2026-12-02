@@ -6,7 +6,40 @@ import math
 from typing import Any
 
 from langchain_core.messages import BaseMessage
-from octop_harness.context_usage import SEGMENT_KEYS
+
+from octop.engine import SEGMENT_KEYS
+
+
+class InterruptedOutput:
+    """Only the displayed text of the current, uncommitted model invocation."""
+
+    def __init__(self) -> None:
+        self.message_id: str | None = None
+        self.blocks: list[tuple[str, list[str]]] = []
+
+    def clear(self) -> None:
+        self.message_id = None
+        self.blocks.clear()
+
+    def observe(self, chunk: dict[str, Any]) -> None:
+        kind = chunk.get("type")
+        if kind == "tool_result":
+            self.clear()
+            return
+        if kind not in {"token", "reasoning"} or not isinstance(chunk.get("content"), str):
+            return
+        if chunk.get("message_id") != self.message_id:
+            self.clear()
+            self.message_id = chunk.get("message_id")
+        block = "text" if kind == "token" else "thinking"
+        if not self.blocks or self.blocks[-1][0] != block:
+            self.blocks.append((block, []))
+        self.blocks[-1][1].append(chunk["content"])
+
+    def remaining(self, history: list[Any]) -> list[dict[str, str]]:
+        if self.message_id and any(message.id == self.message_id for message in history):
+            return []
+        return [{"type": kind, kind: "".join(parts)} for kind, parts in self.blocks]
 
 
 def _counts(source: Any, keys: tuple[str, ...]) -> dict[str, int | float]:

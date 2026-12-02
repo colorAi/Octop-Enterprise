@@ -1,3 +1,4 @@
+import { sessionChannel } from "../../../../utils/sessionChannel";
 import {
   Button,
   Drawer,
@@ -10,6 +11,8 @@ import {
 } from "antd";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import DesktopScheduleBinding from "./DesktopScheduleBinding";
+import { isCompanyDesktop } from "../../../../api/desktopRuntime";
 import { MessageSquare } from "lucide-react";
 import type { CronJobSpecOutput } from "../../../../api/types";
 import { setPendingPrefillText } from "../../../Chat/hooks/chatStore";
@@ -28,6 +31,7 @@ interface JobDetailDrawerProps {
   job: CronJob | null;
   timeZone: string;
   onClose: () => void;
+  onBound: () => void;
 }
 
 export function JobDetailDrawer({
@@ -35,6 +39,7 @@ export function JobDetailDrawer({
   job,
   timeZone,
   onClose,
+  onBound,
 }: JobDetailDrawerProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -80,7 +85,7 @@ export function JobDetailDrawer({
       width={480}
       destroyOnHidden
       footer={
-        agentPrompt ? (
+        agentPrompt && isCompanyDesktop() ? (
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="primary"
@@ -165,7 +170,9 @@ export function JobDetailDrawer({
                   : "default"
               }
             >
-              {lastStatus}
+              {t(`cronJobs.runStatus.${lastStatus}`, {
+                defaultValue: lastStatus,
+              })}
             </Tag>
           ) : (
             "—"
@@ -211,7 +218,7 @@ export function JobDetailDrawer({
             </Text>
           </Descriptions.Item>
         )}
-        {job.model || meta.octop_model ? (
+        {job.task_type === "agent" && (job.model || meta.octop_model) ? (
           <Descriptions.Item label={t("cronJobs.form.model")}>
             {String(job.model || meta.octop_model)}
           </Descriptions.Item>
@@ -228,24 +235,32 @@ export function JobDetailDrawer({
         orientationMargin={0}
         style={{ fontSize: 13, fontWeight: 600 }}
       >
-        {t("cronJobs.form.sectionRouting")}
-      </Divider>
-      <Descriptions
-        column={1}
-        size="small"
-        labelStyle={{ color: "var(--fn-text-tertiary)", width: 120 }}
-      >
-        <Descriptions.Item label={t("cronJobs.col.dispatchChannel")}>
-          {channel}
-        </Descriptions.Item>
-        {sessionKey && (
-          <Descriptions.Item label={t("cronJobs.col.sessionKey")}>
-            <Text copyable style={{ fontSize: 12, fontFamily: "monospace" }}>
-              {sessionKey}
-            </Text>
-          </Descriptions.Item>
+        {t(
+          job.task_type === "agent"
+            ? "cronJobs.desktop.destination"
+            : "cronJobs.form.sectionRouting",
         )}
-      </Descriptions>
+      </Divider>
+      {job.task_type === "agent" ? (
+        <DesktopScheduleBinding job={job} onBound={onBound} />
+      ) : (
+        <Descriptions
+          column={1}
+          size="small"
+          labelStyle={{ color: "var(--fn-text-tertiary)", width: 120 }}
+        >
+          <Descriptions.Item label={t("cronJobs.col.dispatchChannel")}>
+            {sessionChannel(channel, t).label}
+          </Descriptions.Item>
+          {sessionKey && (
+            <Descriptions.Item label={t("cronJobs.col.sessionKey")}>
+              <Text copyable style={{ fontSize: 12, fontFamily: "monospace" }}>
+                {sessionKey}
+              </Text>
+            </Descriptions.Item>
+          )}
+        </Descriptions>
+      )}
     </Drawer>
   );
 }

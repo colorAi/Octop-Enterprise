@@ -411,6 +411,7 @@ async def install_published_expert(
             published_expert_id=row.id,
             welcome_message=options.welcome_message,
         ),
+        actor=user.username,
         defer_bootstrap=True,
         workspace_initializer=seed_snapshot,
     )

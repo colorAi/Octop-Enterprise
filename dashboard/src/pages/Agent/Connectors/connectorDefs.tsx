@@ -38,13 +38,8 @@ export const INLINE_CREDENTIAL_GUIDE_KINDS = new Set(["qq-mail"]);
 
 /** Connectors with a top auth button — hide redundant links under form fields. */
 export const HIDE_INLINE_FIELD_GUIDE_KINDS = new Set([
-  "tencent-ima",
   "tencent-lexiang",
   "tencent-meeting",
-  "tencent-news",
-  "wechat-reading",
-  "youdao-note",
-  "meituan-travel",
   "yuandian",
 ]);
 

@@ -80,6 +80,7 @@ export interface OctopCronRow {
   last_run_at: number | null;
   last_status: string | null;
   last_error: string | null;
+  desktop_project_id?: string | null;
 }
 
 /** Body sent to POST /api/agents/:id/cron */

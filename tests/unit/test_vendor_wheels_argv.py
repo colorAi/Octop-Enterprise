@@ -1,21 +1,11 @@
-"""``desktop/portable/vendor-wheels.sh`` must reach ``uv pip download``.
-
-The optional ``--overrides`` argv is built into ``extra=()`` (line 30), which stays
-empty for every platform where ``write_green_overrides`` prints no override file —
-that is all of them except ``windows-arm64`` and ``darwin-amd64``. Under the
-script's ``set -euo pipefail`` (line 7), bash 3.2 — the default ``/bin/bash`` on
-macOS, and the shell ``desktop/portable/README.md:78`` tells you to run this with —
-expands an empty array as an unbound variable and aborts before ``uv`` is called.
-
-The tests run the real script with a stubbed ``uv`` on ``PATH`` and ``GREEN_ROOT``
-pointed at ``tmp_path``, so nothing is downloaded and no repo file is written.
-"""
+"""Exercise the portable shell entrypoint and its target resolver without downloading wheels."""
 
 from __future__ import annotations
 
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,10 +16,12 @@ BASH = shutil.which("bash")
 
 # ``extra`` is empty for these; only the two override platforms add an argument.
 NO_OVERRIDE_PLATS = ["darwin-arm64", "linux-amd64", "windows-amd64"]
-OVERRIDE_PLATS = ["darwin-amd64"]
+OVERRIDE_PLATS = ["darwin-amd64", "windows-arm64"]
 
 # The installers and packaging scripts are POSIX shell entry points.
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX-only shell scripts")
+
+pytestmark = [posix_only, pytest.mark.skipif(not BASH, reason="bash required")]
 
 UV_STUB = """#!/bin/sh
 printf 'CMD %s\\n' "$*" >> "$VW_STUB_LOG"
@@ -43,6 +35,16 @@ if [ "$1" = "export" ]; then
     case "$arg" in
       *.txt) : > "$arg" ;;
     esac
+  done
+elif [ "$1 $2" = "python find" ]; then
+  echo "$VW_STUB_PYTHON"
+elif [ "$1 $2" = "pip compile" ]; then
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-o" ]; then
+      echo 'packages = []' > "$2"
+      break
+    fi
+    shift
   done
 fi
 exit 0
@@ -62,6 +64,7 @@ def _run_vendor(plat: str, tmp_path: Path) -> tuple[subprocess.CompletedProcess[
     env["PATH"] = f"{stub_dir}{os.pathsep}{env.get('PATH', '')}"
     env["GREEN_ROOT"] = str(tmp_path / "green")
     env["VW_STUB_LOG"] = str(log)
+    env["VW_STUB_PYTHON"] = sys.executable
 
     result = subprocess.run(
         [str(BASH), str(SCRIPT), plat],
@@ -76,21 +79,28 @@ def _run_vendor(plat: str, tmp_path: Path) -> tuple[subprocess.CompletedProcess[
 
 
 @pytest.mark.parametrize("plat", NO_OVERRIDE_PLATS + OVERRIDE_PLATS)
-def test_download_line_is_reached(plat: str, tmp_path: Path) -> None:
+def test_target_resolver_is_reached(plat: str, tmp_path: Path) -> None:
     result, argv_log = _run_vendor(plat, tmp_path)
 
     assert "unbound variable" not in result.stderr, result.stderr
     assert result.returncode == 0, result.stderr
-    assert any(line.startswith("CMD pip download") for line in argv_log.splitlines())
+    assert any(
+        line.startswith("CMD pip compile") and "--python-platform" in line
+        for line in argv_log.splitlines()
+    )
 
 
 @pytest.mark.parametrize("plat", NO_OVERRIDE_PLATS)
 def test_empty_optional_argv_adds_no_argument(plat: str, tmp_path: Path) -> None:
     result, argv_log = _run_vendor(plat, tmp_path)
 
-    download = [line for line in argv_log.splitlines() if line.startswith("CMD pip download")]
-    assert download, result.stderr
-    assert "--overrides" not in download[0]
+    compile_target = [
+        line
+        for line in argv_log.splitlines()
+        if line.startswith("CMD pip compile") and "--python-platform" in line
+    ]
+    assert compile_target, result.stderr
+    assert "--overrides" not in compile_target[0]
     assert "=[]" not in argv_log, argv_log
 
 

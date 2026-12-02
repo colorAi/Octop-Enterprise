@@ -43,18 +43,12 @@ and `/api/internal/mcp/*`.
 Many agent-scoped routes use the agent ID in the URL path (`/api/agents/{agent_id}/…`).
 The caller must own the agent unless they are an admin.
 
-## Streaming chat
+## Enterprise conversations
 
-Dashboard live turns use **WebSocket** at `/api/agents/{agent_id}/chat/ws` (pass JWT as
-`?token=` query param). Send `{"type":"user_turn", ...}` frames; the server replies with JSON
-chunks matching the harness stream format, ending with `{"type":"done"}` or
-`{"type":"error","message":"..."}`.
-
-Text-type dashboard pushes (cron reminders, proactive care) also emit
-`{"type":"dashboard_push", ...}` on `/api/notifications/ws` (same `?token=` auth) so the
-SPA can show a toast even when the chat socket is not subscribed.
-
-HITL resume still uses `POST /api/agents/{agent_id}/chat/hitl/resume` (SSE).
+Personal expert conversations run in the Octop Desktop Client. Paired clients use
+`/api/company-runtime/` to obtain authorized expert definitions, call company models
+and record task results. Employee messages and group expert mentions use
+`/api/im/`. Group experts run on an authorized worker in a role-based deployment.
 """
 
 OPENAPI_TAGS: list[dict[str, str]] = [
@@ -75,11 +69,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     {"name": "users", "description": "Admin user management (create, disable, reset passwords)."},
     {
         "name": "agents",
-        "description": "Create and configure AI agents; start, stop, and inspect runtime status.",
+        "description": "Create and configure expert definitions and inspect their availability.",
     },
     {
         "name": "chat",
-        "description": "Dashboard chat: WebSocket streaming, threads, conversation history, trajectory ledger, and text-push toasts.",
+        "description": "Conversation identities, history, trajectory records and notifications. Enterprise personal turns run on the native client.",
     },
     {
         "name": "slash",
@@ -90,20 +84,12 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "description": "Third-party integrations (Notion, Figma, …) exposed as MCP servers.",
     },
     {
-        "name": "bridge",
-        "description": "Link this Octop to remote Octop instances (HTTP tunnel + remote chat).",
-    },
-    {
         "name": "knowledge",
         "description": "Private, shareable document knowledge bases and their indexing capability.",
     },
     {
         "name": "internal-mcp",
         "description": "Internal MCP gateway used by harness agents (no dashboard auth).",
-    },
-    {
-        "name": "channels",
-        "description": "Instant-messaging bridges (WeCom, Feishu, Telegram, …) per agent.",
     },
     {
         "name": "cron",
@@ -202,6 +188,14 @@ def configure_openapi(app: FastAPI) -> None:
             routes=app.routes,
             tags=OPENAPI_TAGS,
         )
+        mounted_tags = {
+            tag
+            for item in schema["paths"].values()
+            for operation in item.values()
+            if isinstance(operation, dict)
+            for tag in operation.get("tags", [])
+        }
+        schema["tags"] = [tag for tag in OPENAPI_TAGS if tag["name"] in mounted_tags]
         components = schema.setdefault("components", {})
         components.setdefault("securitySchemes", {})["BearerAuth"] = _BEARER_SCHEME
 

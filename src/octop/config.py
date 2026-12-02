@@ -136,6 +136,7 @@ class OctopConfig:
     enable_dashboard: bool = True
     dashboard_cdn_hosts: list[str] = field(default_factory=list)
     enable_api_docs: bool = False
+    enable_public_skillhub: bool = False
     history_v2_enabled: bool = False
     company_runtime_enabled: bool = False
     device_channel_enabled: bool = False
@@ -429,7 +430,16 @@ def env_bind_overrides() -> tuple[str | None, int | None]:
     return host, port
 
 
-def load_config(path: Path) -> OctopConfig:
+def initialize_config_file(path: Path) -> None:
+    """Keep first-run settings implicit until a database is configured or supplied by env."""
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write("{}\n")
+    except FileExistsError:
+        pass
+
+
+def load_config(path: Path, *, write_defaults: bool = True) -> OctopConfig:
     """Load ``config.json``; write defaults if absent. Apply env overrides.
 
     A corrupt file raises with the path and parser position named, and is never
@@ -454,8 +464,9 @@ def load_config(path: Path) -> OctopConfig:
             )
         database_in_file = "database" in raw
     else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(file_defaults, indent=2), encoding="utf-8")
+        if write_defaults:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(file_defaults, indent=2), encoding="utf-8")
         raw = {}
         database_in_file = False
 
@@ -508,6 +519,12 @@ def load_config(path: Path) -> OctopConfig:
         merged["enable_api_docs"] = _coerce_bool(
             "OCTOP_ENABLE_API_DOCS", v, bool(merged["enable_api_docs"])
         )
+    if v := os.environ.get("OCTOP_ENABLE_PUBLIC_SKILLHUB"):
+        merged["enable_public_skillhub"] = _coerce_bool(
+            "OCTOP_ENABLE_PUBLIC_SKILLHUB",
+            v,
+            bool(merged.get("enable_public_skillhub", False)),
+        )
     if v := os.environ.get("OCTOP_REQUIRE_SETUP_PASSWORD"):
         merged["require_setup_password"] = _coerce_bool(
             "OCTOP_REQUIRE_SETUP_PASSWORD", v, bool(merged["require_setup_password"])
@@ -530,18 +547,6 @@ def load_config(path: Path) -> OctopConfig:
                     DEFAULT_BROWSER_IDLE_TIMEOUT_MINUTES,
                 )
             ),
-        )
-
-    capabilities = _parse_capabilities_section(raw.get("capabilities"))
-    if v := os.environ.get("OCTOP_ENABLE_MOBILE"):
-        forced = _coerce_bool("OCTOP_ENABLE_MOBILE", v, capabilities.mobile.enabled)
-        capabilities = CapabilitiesConfig(
-            mobile=MobileCapabilities(
-                enabled=forced,
-                backend=capabilities.mobile.backend,
-                probed_at=capabilities.mobile.probed_at,
-                reason=capabilities.mobile.reason,
-            )
         )
 
     capabilities = _parse_capabilities_section(raw.get("capabilities"))
@@ -625,6 +630,7 @@ def load_config(path: Path) -> OctopConfig:
         enable_dashboard=bool(merged["enable_dashboard"]),
         dashboard_cdn_hosts=list(merged.get("dashboard_cdn_hosts") or []),
         enable_api_docs=bool(merged["enable_api_docs"]),
+        enable_public_skillhub=bool(merged.get("enable_public_skillhub", False)),
         history_v2_enabled=_coerce_bool(
             "OCTOP_HISTORY_V2_ENABLED",
             os.environ.get(

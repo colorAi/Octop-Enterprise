@@ -1,19 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { Navigate, useSearchParams } from "react-router-dom";
-import {
-  Archive,
-  Lock,
-  RefreshCw,
-  ShieldCheck,
-  Variable,
-  Activity,
-} from "lucide-react";
+import { Archive, Laptop, ShieldCheck, Variable, Activity } from "lucide-react";
 import EnvironmentsPage from "../Environments";
 import { ObservabilitySettingsPanel } from "../Observability";
 import BackupRestorePanel from "../BackupRestore";
-import { HttpsSettingsPanel } from "../HttpsSettings";
-import UpdateConfig from "./UpdateConfig";
 import CaptchaSettingsPanel from "./CaptchaSettings";
+import ClientConfigPublish from "./ClientConfigPublish";
 import PageShell from "../../../layouts/PageShell";
 import TabBar, { type TabBarItem } from "../../../components/TabLabel/TabBar";
 import tabStyles from "./tabContent.module.less";
@@ -25,26 +17,27 @@ type TabKey =
   | "env-vars"
   | "observability"
   | "backup"
-  | "https"
-  | "updates"
-  | "captcha";
+  | "captcha"
+  | "client-config";
 
 const TABS: TabBarItem<TabKey>[] = [
   { key: "env-vars", labelKey: "nav.environments", icon: Variable },
   { key: "observability", labelKey: "nav.observability", icon: Activity },
   { key: "backup", labelKey: "nav.backupRestore", icon: Archive },
-  { key: "https", labelKey: "nav.https", icon: Lock },
   { key: "captcha", labelKey: "nav.loginCaptcha", icon: ShieldCheck },
-  { key: "updates", labelKey: "nav.checkUpdates", icon: RefreshCw },
+  {
+    key: "client-config",
+    labelKey: "clientConfig.tab",
+    icon: Laptop,
+  },
 ];
 
 function parseTab(raw: string | null): TabKey {
   if (
     raw === "observability" ||
     raw === "backup" ||
-    raw === "https" ||
-    raw === "updates" ||
-    raw === "captcha"
+    raw === "captcha" ||
+    raw === "client-config"
   ) {
     return raw;
   }
@@ -65,9 +58,6 @@ export default function AdvancedSettingsPage() {
   if (moved === "voice" || moved === "search") {
     return <Navigate to={`/admin/models?tab=${moved}`} replace />;
   }
-  if (moved === "bridge") {
-    return <Navigate to="/bridge" replace />;
-  }
 
   if (forbidden) return <ForbiddenPage />;
 
@@ -79,12 +69,10 @@ export default function AdvancedSettingsPage() {
         return <ObservabilitySettingsPanel />;
       case "backup":
         return <BackupRestorePanel />;
-      case "https":
-        return <HttpsSettingsPanel />;
-      case "updates":
-        return <UpdateConfig />;
       case "captcha":
         return <CaptchaSettingsPanel />;
+      case "client-config":
+        return <ClientConfigPublish />;
     }
   };
 

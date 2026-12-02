@@ -119,6 +119,17 @@ it("allows choosing the first folder when no project is selected", async () => {
   );
   await waitFor(() => expect(change).toHaveBeenCalledOnce());
 });
+it("lets a user request a folder before the device has a project catalog", async () => {
+  p.state = null;
+  render(<ComposerProjectPicker threadId={null} onProjectChange={vi.fn()} />);
+  const button = screen.getByRole("button", { name: "项目文件夹：选择文件夹" });
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "选择其他文件夹…" }),
+  );
+  expect(p.choose).toHaveBeenCalledOnce();
+});
 it.each(["cancelled", "failed", "same"])(
   "keeps the conversation after a %s folder choice",
   async (result) => {

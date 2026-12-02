@@ -35,7 +35,7 @@ class Socket:
         return await asyncio.wait_for(self.outgoing.get(), 2)
 
 
-async def open_device(manager, owner, *, platform="darwin", credential=None):
+async def open_device(manager, owner, *, platform="darwin", credential=None, scoped=True):
     if credential is None:
         pair = await manager.issue_pairing(owner, "session-alice", int(time.time()) + 600)
         credential = pair["code"]
@@ -44,6 +44,7 @@ async def open_device(manager, owner, *, platform="darwin", credential=None):
         {
             "type": "hello" if credential.startswith("octop-device.") else "pair",
             "credential": credential,
+            "installation_scoped": scoped,
             "name": "Employee computer",
             "platform": platform,
             "protocol_version": 1,
@@ -88,6 +89,31 @@ async def test_pair_probe_and_owner_isolation(stack, platform):
         assert (await call)["status"] == "completed"
         await socket.send({"type": "heartbeat"})
         assert (await socket.receive())["type"] == "heartbeat_ack"
+    finally:
+        await finish(task)
+
+
+async def test_installation_required_before_redeeming_pairing_code(stack):
+    server, alice, _, _ = stack
+    manager = server.devices
+    manager.installation_id = "a-new-installation"
+    code = (await manager.issue_pairing(alice, "session-alice", int(time.time()) + 600))["code"]
+    old_socket = Socket()
+    await old_socket.send(
+        {
+            "type": "pair",
+            "credential": code,
+            "name": "Legacy client",
+            "platform": "darwin",
+            "protocol_version": 1,
+            "capabilities": ["device_status"],
+        }
+    )
+    with pytest.raises(OctopError, match="device_identity_mismatch"):
+        await manager.serve(old_socket)
+    _, task, ready = await open_device(manager, alice, credential=code)
+    try:
+        assert ready["installation_id"] == manager.installation_id
     finally:
         await finish(task)
 
