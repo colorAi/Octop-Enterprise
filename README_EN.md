@@ -65,6 +65,8 @@ Server extensions (scheduled tasks, multi-platform IM channels, connectors, plug
 
 ## Getting started
 
+This guide covers 1.0.x. Existing deployments can use the [1.0.x maintenance branch](https://github.com/colorAi/Octop-Enterprise/tree/maintenance/1.0.x). To try 1.1, start with a fresh installation. Data from 1.0.x cannot be imported. [1.1.0b1 preview source and deployment guide](https://github.com/colorAi/Octop-Enterprise/tree/preview/1.1.0).
+
 Source version: **1.0.1b5**. Build the server from this repository; published Windows/macOS employee clients are available from [Releases](https://github.com/colorAi/Octop-Enterprise/releases).
 
 If GitHub downloads are slow, use the [Quark Drive mirror](https://pan.quark.cn/s/6da75d82a576) and choose the client version matching your server.

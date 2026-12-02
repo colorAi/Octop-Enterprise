@@ -65,6 +65,8 @@
 
 ## 快速开始
 
+本页适用于 1.0.x。已有部署可继续使用 [1.0.x 维护分支](https://github.com/colorAi/Octop-Enterprise/tree/maintenance/1.0.x)。试用 1.1 请单独全新安装，1.0.x 的数据不能导入。[1.1.0b1 预览源码与部署指南](https://github.com/colorAi/Octop-Enterprise/tree/preview/1.1.0)
+
 源码版本：**1.0.1b5**。服务端从本仓库源码构建，已发布的 Windows/macOS 员工客户端可从 [Releases](https://github.com/colorAi/Octop-Enterprise/releases) 下载匹配的安装包。
 
 GitHub 下载较慢时，可使用[夸克网盘下载](https://pan.quark.cn/s/6da75d82a576)，选择与服务器匹配的客户端版本。
