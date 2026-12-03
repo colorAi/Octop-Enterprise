@@ -9,6 +9,7 @@ export interface ChatAgentOption {
   color?: string | null;
   is_shared?: boolean;
   is_owner?: boolean;
+  history_only?: boolean;
   owner_username?: string | null;
 }
 

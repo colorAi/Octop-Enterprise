@@ -73,6 +73,8 @@ import { useSkills } from "../Agent/Skills/useSkills";
 import { useChatSubagents } from "./hooks/useChatSubagents";
 import {
   useAgent,
+  availableChatExperts,
+  defaultChatExpert,
   selectEnabledExperts,
   projectChatAgentOption,
 } from "../../context/AgentContext";
@@ -924,10 +926,26 @@ function ChatPageInner() {
     markInitialNavDone,
   });
 
+  const newDesktopExpert = useMemo(() => {
+    if (!isCompanyDesktop() || user?.role === "admin") return undefined;
+    const choices = availableChatExperts(agents);
+    return (
+      defaultChatExpert(choices) ??
+      choices.find((a) => a.agent_id === resolvedAgentId) ??
+      choices[0]
+    )?.agent_id;
+  }, [agents, resolvedAgentId, user?.role]);
   const handleNewChat = useCallback(() => {
     clearQueued();
-    startNewChat();
-  }, [clearQueued, startNewChat]);
+    if (newDesktopExpert) handleNewChatWithAgent(newDesktopExpert);
+    else if (!isCompanyDesktop() || user?.role === "admin") startNewChat();
+  }, [
+    clearQueued,
+    newDesktopExpert,
+    user?.role,
+    handleNewChatWithAgent,
+    startNewChat,
+  ]);
 
   useEffect(() => {
     if (!pageVisible) return;
@@ -1878,7 +1896,7 @@ function ChatPageInner() {
               projectPicker={
                 <ComposerProjectPicker
                   threadId={activeThreadId}
-                  agentId={resolvedAgentId}
+                  agentId={newDesktopExpert ?? resolvedAgentId}
                   onProjectChange={handleNewChat}
                 />
               }

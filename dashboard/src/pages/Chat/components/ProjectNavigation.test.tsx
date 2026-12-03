@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesktopRuntimeBridge } from "../../../api/desktopRuntime";
 import type {
@@ -38,8 +38,8 @@ vi.mock("../hooks/chatStore", () => ({
   onStreamEvent: () => () => {},
 }));
 const agents = [
-  { agent_id: "writer", name: "文案专家", kind: "expert" },
-  { agent_id: "designer", name: "设计专家", kind: "expert" },
+  { agent_id: "writer", name: "文案专家", kind: "expert", state: "ready" },
+  { agent_id: "designer", name: "设计专家", kind: "expert", state: "ready" },
 ] as OctopAgent[];
 const items: Record<string, ProjectThread[]> = {
   A: [
@@ -311,6 +311,75 @@ it("starts with the expert selected on a different folder and passes its explici
     screen.getByRole("button", { name: "折叠项目 产品项目" }),
   ).toHaveAttribute("aria-expanded", "true");
 });
+it("opens the account default with one click and lets the employee use another once", async () => {
+  const start = vi.fn();
+  show({
+    agents: [{ ...agents[0], is_default: true }, agents[1]],
+    onNewChat: start,
+  });
+  const plus = screen.getByRole("button", { name: "在 产品项目 新建对话" });
+  fireEvent.click(plus);
+  await waitFor(() => expect(start).toHaveBeenLastCalledWith("writer", "B"));
+  fireEvent.click(screen.getByRole("button", { name: "管理项目 产品项目" }));
+  fireEvent.click(await screen.findByText("experts.newWithAnother"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "设计专家" }));
+  await waitFor(() => expect(start).toHaveBeenLastCalledWith("designer", "B"));
+  fireEvent.click(plus);
+  await waitFor(() => expect(start).toHaveBeenLastCalledWith("writer", "B"));
+});
+
+it("uses the sole available expert and excludes a former default kept for history", async () => {
+  const start = vi.fn();
+  show({
+    agents: [{ ...agents[0], is_default: true, history_only: true }, agents[1]],
+    onNewChat: start,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "在 品牌项目 新建对话" }));
+  await waitFor(() => expect(start).toHaveBeenCalledWith("designer", "A"));
+});
+
+it("restores an existing conversation with its own expert even when another is the default", async () => {
+  p.state!.projects.A.last_thread = "a2";
+  const start = vi.fn();
+  const select = vi.fn();
+  show({
+    threadId: null,
+    agents: [{ ...agents[0], is_default: true }, agents[1]],
+    onSelect: select,
+    onNewChat: start,
+  });
+  await waitFor(() => expect(select).toHaveBeenCalledWith("a2", "designer"));
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("honors the draft's explicit expert when its private instance opens", async () => {
+  p.state!.projects.A.last_thread = "a1";
+  const start = vi.fn();
+  const select = vi.fn();
+  render(
+    <MemoryRouter initialEntries={["/chat/designer"]}>
+      <Routes>
+        <Route
+          path="/chat/:agentId"
+          element={
+            <ProjectNavigation
+              agents={[{ ...agents[0], is_default: true }, agents[1]]}
+              agentId="designer"
+              onSelect={select}
+              onNewChat={start}
+            >
+              {null}
+            </ProjectNavigation>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("品牌文案")).toBeInTheDocument();
+  expect(select).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+});
+
 it("paginates each folder without mixing conversations", async () => {
   threads.mockImplementation(
     async ({

@@ -41,6 +41,12 @@ export type PatchPreferencesBody = {
 };
 
 export const preferencesApi = {
+  setDefaultExpert: (agentId: string | null) =>
+    request<void>("/preferences/default-expert", {
+      method: "PUT",
+      body: JSON.stringify({ agent_id: agentId }),
+    }),
+
   get: () => request<UserPreferences>("/preferences"),
 
   patch: (body: PatchPreferencesBody) =>

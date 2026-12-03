@@ -1,6 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { userCan } from "../../../utils/permissions";
 import { Eye, EyeOff, GraduationCap } from "lucide-react";
 import SearchablePickerPanel, {
   pickerStyles,
@@ -26,6 +29,9 @@ export default function ExpertPickerPopover({
 }: ExpertPickerPopoverProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const user = useCurrentUser();
+  const personal =
+    !userCan(user, "experts") || (isCompanyDesktop() && user?.role !== "admin");
   const [showingHidden, setShowingHidden] = useState(false);
   const { filterVisible, pickHidden, hide, unhide, canHide } =
     useHiddenSharedExperts();
@@ -66,10 +72,12 @@ export default function ExpertPickerPopover({
       }
       width="compact"
       footerIcon={<GraduationCap size={15} aria-hidden />}
-      footerLabel={t("chat.expertPickerManage")}
+      footerLabel={t(
+        personal ? "experts.myExperts" : "chat.expertPickerManage",
+      )}
       onFooterClick={() => {
         onNavigateAway?.();
-        navigate("/experts");
+        navigate(personal ? "/my-experts" : "/experts");
       }}
       beforeFooter={
         hiddenAgents.length > 0 ? (

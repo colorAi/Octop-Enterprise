@@ -9,6 +9,7 @@ const ContactsPage = lazy(() => import("../pages/Contacts"));
 
 // Lazy-loaded pages — Common
 const ExpertsPage = lazy(() => import("../pages/Experts"));
+const MyExpertsPage = lazy(() => import("../pages/MyExperts"));
 const CronJobsPage = lazy(() => import("../pages/Control/CronJobs"));
 const ConnectorsPage = lazy(() => import("../pages/Agent/Connectors"));
 const SkillPackagesPage = lazy(() => import("../pages/SkillPackages"));
@@ -67,6 +68,7 @@ export const pathToKey: Record<string, string> = {
   "/admin/departments": "admin-users",
   // Common
   "/experts": "experts",
+  "/my-experts": "experts",
   "/tasks": "tasks",
   "/connectors": "connectors",
   "/skill-packages": "skill-packages",
@@ -153,6 +155,7 @@ export const routeConfigs: RouteConfig[] = [
 
   // Common
   { path: "/experts", element: <ExpertsPage /> },
+  { path: "/my-experts", element: <MyExpertsPage /> },
   { path: "/tasks", element: <CronJobsPage /> },
   { path: "/connectors", element: <ConnectorsPage /> },
   { path: "/skill-packages", element: <SkillPackagesPage /> },

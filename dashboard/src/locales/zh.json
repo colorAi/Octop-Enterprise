@@ -851,6 +851,13 @@
       "memory": "记忆存储"
     },
     "myExperts": "我的专家",
+    "defaultForNewChats": "选择默认专家后，新对话会优先使用它。",
+    "defaultExpert": "默认专家",
+    "setDefault": "设为默认",
+    "clearDefault": "取消默认",
+    "noAvailableExperts": "暂无可用专家。请联系管理员分配专家。",
+    "newWithAnother": "用其他专家新建对话",
+    "newWithDefault": "用{{name}}新建对话",
     "expertLibrary": "内置专家",
     "expertMarket": "专家市场",
     "viewCard": "卡片",

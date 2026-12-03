@@ -10,7 +10,7 @@
 <p><strong>AI experts work on local project files. IT manages accounts, models and permissions.</strong></p>
 
 <p>
-  <a href="https://github.com/colorAi/Octop-Enterprise/releases"><img alt="Version 1.1.0b1" src="https://img.shields.io/badge/version-1.1.0b1-F5453A?style=flat-square"></a>
+  <a href="https://github.com/colorAi/Octop-Enterprise/releases"><img alt="Version 1.1.0b2" src="https://img.shields.io/badge/version-1.1.0b2-F5453A?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-17996B?style=flat-square"></a>
   <a href="docker/enterprise/README_EN.md"><img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-121417?style=flat-square"></a>
   <a href="docker/enterprise/README_EN.md"><img alt="Server: Linux + Docker" src="https://img.shields.io/badge/server-Linux%20%2B%20Docker-3B5BDB?style=flat-square"></a>
@@ -57,7 +57,7 @@ Octop Enterprise is an open-source, self-hosted platform for working with AI exp
 
 ## Getting started
 
-**This guide covers the 1.1.0b1 preview.** 1.1 is incompatible with 1.0.x data and deployments and requires a fresh installation (in-place upgrades and cross-version imports are not supported). Back up any existing installation with its original tools and retain its images and configuration. Give 1.1 its own databases, configuration and data directory, and use a separate port if both versions run on one host. Restore older data with its matching release. [Installation, backup and rollback](docker/enterprise/README_EN.md#upgrade-and-rollback)
+**This guide covers the 1.1.0b2 preview.** 1.1 is incompatible with 1.0.x data and deployments and requires a fresh installation (in-place upgrades and cross-version imports are not supported). Back up any existing installation with its original tools and retain its images and configuration. Give 1.1 its own databases, configuration and data directory, and use a separate port if both versions run on one host. Restore older data with its matching release. [Installation, backup and rollback](docker/enterprise/README_EN.md#upgrade-and-rollback)
 
 For an existing 1.0.x installation, use the code and deployment guide in the [1.0.x maintenance branch](https://github.com/colorAi/Octop-Enterprise/tree/maintenance/1.0.x).
 

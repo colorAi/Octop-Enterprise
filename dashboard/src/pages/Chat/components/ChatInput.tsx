@@ -1053,9 +1053,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
             availableSkills={availableSkills}
             onInsertSkillCommand={insertSkillCommand}
-            availableExperts={availableExperts.filter(
-              (a) => a.agent_id !== agentId,
-            )}
+            availableExperts={mentionAgents}
             onInsertExpertMention={insertExpertMention}
             availableSubagents={availableSubagents}
             onInsertSubagentMention={insertSubagentMention}

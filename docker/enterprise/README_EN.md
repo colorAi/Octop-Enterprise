@@ -4,7 +4,7 @@
 
 This guide targets Linux with Docker Engine and Compose v2. Base single-host mode uses `docker/docker-compose.yml`. Enterprise mode includes the Octop control plane, the Go communication service, and two PostgreSQL databases; server-side expert definitions and skill packages live directly in PostgreSQL and immutable content-addressed object storage without mounting `/var/run/docker.sock` or spawning personal sandbox containers. Employees chat with their experts in the desktop app and run scheduled expert tasks on the designated computer in an authorized project. The browser provides management and colleague messaging. Built-in group experts can be enabled in distributed deployments.
 
-This guide covers Octop Enterprise **1.1.0b1**, built-in client engine **octop.engine 1.1.0** (server compatible with **octop-harness >=1.0.3**), main PostgreSQL database schema **37**, Go communication database schema **21**, device protocol **2**, and company runtime protocol **1**. Build the server images and client tool environments from the same release source.
+This guide covers Octop Enterprise **1.1.0b2**, built-in client engine **octop.engine 1.1.0** (server compatible with **octop-harness >=1.0.3**), main PostgreSQL database schema **37**, Go communication database schema **21**, device protocol **2**, and company runtime protocol **1**. Build the server images and client tool environments from the same release source.
 
 Group experts require a [role-based PostgreSQL deployment](ROLES.md#群专家启用) with all workers reporting group expert protocol **2**. The feature starts disabled in each group. Enterprise administrators enable it in **Company Structure → Manage groups**. The `compose.yml` commands below apply to the monolithic deployment, where group experts stay disabled.
 
@@ -39,7 +39,7 @@ If the Docker daemon is unreachable, fix host Docker startup or administrator pe
 
 ## First installation
 
-Use this project's source archive or a specific release commit and run the steps from the repository root. For a source archive, record `PUBLIC_SOURCE.json` and the archive checksum; for Git, record the commit and local changes. The `enterprise-1.1.0b1` tags below are local image tags used by this guide; each deployment should use unique tags traceable to its source.
+Use this project's source archive or a specific release commit and run the steps from the repository root. For a source archive, record `PUBLIC_SOURCE.json` and the archive checksum; for Git, record the commit and local changes. The `enterprise-1.1.0b2` tags below are local image tags used by this guide; each deployment should use unique tags traceable to its source.
 
 ### 1. Generate a new private configuration
 
@@ -56,9 +56,9 @@ This script must not be used to upgrade or repair an existing instance; existing
 Edit `/etc/octop.env` with the administrator's editor, keep the generated passwords and keys, and change the three image values in place:
 
 ```dotenv
-OCTOP_BASE_IMAGE="octop:enterprise-1.1.0b1"
-OCTOP_APP_IMAGE="octop-enterprise:enterprise-1.1.0b1"
-OCTOP_IM_IMAGE="octop-im:enterprise-1.1.0b1"
+OCTOP_BASE_IMAGE="octop:enterprise-1.1.0b2"
+OCTOP_APP_IMAGE="octop-enterprise:enterprise-1.1.0b2"
+OCTOP_IM_IMAGE="octop-im:enterprise-1.1.0b2"
 ```
 
 The default `OCTOP_BIND_ADDRESS="127.0.0.1"` means port 8088 is reachable only from the server itself or a local reverse proxy; employee computers cannot connect directly. Choose according to the deployment scenario:
@@ -73,7 +73,7 @@ When the client omits the scheme it uses HTTPS and does not fall back to HTTP. C
 ### 3. Build, initialize and start
 
 ```sh
-sudo docker build -f docker/Dockerfile -t octop:enterprise-1.1.0b1 .
+sudo docker build -f docker/Dockerfile -t octop:enterprise-1.1.0b2 .
 sudo docker compose --env-file /etc/octop.env -f docker/enterprise/compose.yml config -q
 sudo docker compose --env-file /etc/octop.env -f docker/enterprise/compose.yml build
 sudo docker compose --env-file /etc/octop.env -f docker/enterprise/compose.yml up -d --wait postgres
@@ -170,7 +170,7 @@ The base enterprise image (`docker/enterprise/Dockerfile`) stays lightweight wit
 
 ```sh
 docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp --tmpfs /data:uid=1000,gid=1000 \
-  -e VERIFY_BROWSER=1 --entrypoint python octop-enterprise:enterprise-1.1.0b1-browser /usr/local/libexec/octop/verify_runtime.py
+  -e VERIFY_BROWSER=1 --entrypoint python octop-enterprise:enterprise-1.1.0b2-browser /usr/local/libexec/octop/verify_runtime.py
 ```
 
 Use `Dockerfile.runtime-reuse` for offline assembly from existing local images. `APP_IMAGE` must contain the complete current application, dashboard and Python environment; `RUNTIME_IMAGE` must contain the verified OS runtime libraries (when reusing a browser add-on image, ensure `APP_IMAGE` also includes the `browser` extra and pass `--build-arg VERIFY_BROWSER=1`). Both must have matching OS base layers and Python ABIs. Do not select a runtime based only on application readiness. Supply both local images explicitly with `--pull=false --network=none`:

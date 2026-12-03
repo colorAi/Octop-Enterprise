@@ -9,7 +9,7 @@
    - On Mac, open the `macos-universal` disk image and drag Octop to **Applications**. The same installer works on Apple silicon and Intel Macs.
 2. Expand **Server address** under the sign-in button, enter the company server root URL, then sign in with your account and password. HTTPS is used when the scheme is omitted; use `http://` only when the deployment explicitly uses intranet HTTP.
 3. After signing in, open agent chat and add a project folder from the project sidebar using the system folder picker.
-4. Choose an expert and start a conversation in that project. Describe the file or project you need; when it finishes, open the result card to locate the output.
+4. Click **+** next to the project to start a conversation. If several experts are available and you have no default, choose one. Describe the file or project you need. When the task finishes, open the result card to locate the output.
 
 With **Remember me** selected, the client can restore the session while the login credential is still valid; passwords are not saved. Signing out ends the current device session.
 
@@ -19,7 +19,9 @@ On Windows, opening the client again restores its existing window. If a saved lo
 
 Compatible clients save the projects selected on this computer for the company account. A new conversation defaults to the current project; select a saved project or add another folder to change it. Open both new and older local conversations from their projects. Return to a project to continue its conversations.
 
-The sidebar keeps **Add project folder** at the top and shows each project as a collapsible folder with its conversations underneath. Multiple folders can stay open at once. Select a conversation to continue it, use the folder's **+** to choose an expert and start a conversation there, or use **…** to manage that project. Expanding or collapsing a folder does not switch the current chat.
+The sidebar shows **Add project folder** above your projects. Expand a project to see its conversations. Select a conversation to continue with its original expert.
+
+Open **+ → Experts → My experts** in the message composer and select **Set as default** next to the expert you use most. The setting is saved to your account. Click **+** next to a project to start a conversation with that expert. To choose another expert for a single conversation, use the project's **…** menu. You can change or clear the default in **My experts**. When only one expert is available, the project **+** opens it directly. Earlier conversations remain available to read if your administrator withdraws an assignment.
 
 Projects, authorized directories and project conversation lists can load while local tools are still preparing. Message history loads in pages from the company server; starting a new task requires the local tools to be ready.
 

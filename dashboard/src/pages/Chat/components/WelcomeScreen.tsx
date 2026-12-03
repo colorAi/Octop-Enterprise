@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
 import { useWelcomeQuickCardsLayout } from "../hooks/useWelcomeQuickCardsLayout";
 import WelcomeQuickCards, { WelcomeQuickCardProbe } from "./WelcomeQuickCards";
 import styles from "../index.module.less";
@@ -42,11 +43,12 @@ export default function WelcomeScreen({
   onPromptClick,
   agentName,
   welcomeSuffix,
-  quickCards,
+  quickCards: configuredCards,
   hideMascot = false,
   isTeam = false,
 }: WelcomeScreenProps) {
   const { t } = useTranslation();
+  const quickCards = isCompanyDesktop() ? [] : configuredCards;
   const [mascotSrc, setMascotSrc] = useState(MASCOT_PEEK);
   const {
     welcomeRef,

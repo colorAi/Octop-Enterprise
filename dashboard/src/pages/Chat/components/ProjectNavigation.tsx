@@ -16,7 +16,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { OctopAgent } from "../../../context/AgentContext";
+import { useParams } from "react-router-dom";
+import {
+  availableChatExperts,
+  defaultChatExpert,
+  type OctopAgent,
+} from "../../../context/AgentContext";
 import { useDesktopProjects } from "../../../context/DesktopProjectsContext";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { isCompanyDesktop } from "../../../api/desktopRuntime";
@@ -155,6 +160,10 @@ function ProjectFolder({
     onClick: ({ key }: { key: string }) => onNewChat(key),
   };
   const unavailable = busy || !project.authorized || experts.length === 0;
+  const preferred = defaultChatExpert(experts);
+  const startPreferred = preferred
+    ? () => onNewChat(preferred.agent_id)
+    : undefined;
   return (
     <section className={styles.project} aria-label={`${project.name}项目`}>
       <div
@@ -177,7 +186,7 @@ function ProjectFolder({
         </button>
         <div className={styles.folderActions}>
           <Dropdown
-            trigger={["click"]}
+            trigger={preferred ? [] : ["click"]}
             menu={expertMenu}
             disabled={unavailable}
           >
@@ -186,14 +195,35 @@ function ProjectFolder({
               size="small"
               icon={<Plus size={14} />}
               aria-label={`在 ${project.name} 新建对话`}
-              title="选择专家，新建对话"
+              title={
+                preferred
+                  ? t("experts.newWithDefault", { name: preferred.name })
+                  : "选择专家，新建对话"
+              }
+              onClick={startPreferred}
               disabled={unavailable}
             />
           </Dropdown>
           <Dropdown
             trigger={["click"]}
             menu={{
+              triggerSubMenuAction: "click",
               items: [
+                ...(preferred && experts.length > 1
+                  ? [
+                      {
+                        key: "new-with",
+                        label: t("experts.newWithAnother"),
+                        disabled: unavailable,
+                        children: experts
+                          .filter((a) => a.agent_id !== preferred.agent_id)
+                          .map((a) => ({
+                            key: `new-with:${a.agent_id}`,
+                            label: a.name,
+                          })),
+                      },
+                    ]
+                  : []),
                 ...(window.__octopRuntime?.projects?.sync
                   ? [
                       {
@@ -208,7 +238,10 @@ function ProjectFolder({
                 { key: "hide", label: "从项目列表移除" },
                 { key: "revoke", label: "撤销本机授权" },
               ],
-              onClick: ({ key }) => onManage(key),
+              onClick: ({ key }) =>
+                key.startsWith("new-with:")
+                  ? onNewChat(key.slice("new-with:".length))
+                  : onManage(key),
             }}
           >
             <Button
@@ -257,11 +290,16 @@ function ProjectFolder({
             <div className={styles.folderHint}>
               <span>还没有对话</span>
               <Dropdown
-                trigger={["click"]}
+                trigger={preferred ? [] : ["click"]}
                 menu={expertMenu}
                 disabled={unavailable}
               >
-                <Button type="link" size="small" disabled={unavailable}>
+                <Button
+                  type="link"
+                  size="small"
+                  disabled={unavailable}
+                  onClick={startPreferred}
+                >
                   新建对话
                 </Button>
               </Dropdown>
@@ -322,6 +360,7 @@ export function ProjectNavigation({
 }: Props) {
   const { t } = useTranslation();
   const user = useCurrentUser();
+  const { agentId: routeAgentId } = useParams();
   const projects = useDesktopProjects();
   const state = projects.state;
   const current = state?.current_project_id;
@@ -330,11 +369,9 @@ export function ProjectNavigation({
     null,
   );
   const [revision, setRevision] = useState(0);
-  const experts = useMemo(
-    () => agents.filter((a) => !a.history_only && a.kind !== "team"),
-    [agents],
-  );
+  const experts = useMemo(() => availableChatExperts(agents), [agents]);
   const expertFor = (project: DesktopProject) =>
+    defaultChatExpert(experts)?.agent_id ||
     experts.find((a) => a.agent_id === project.last_expert)?.agent_id ||
     experts.find((a) => a.agent_id === agentId)?.agent_id ||
     experts[0]?.agent_id;
@@ -351,16 +388,18 @@ export function ProjectNavigation({
     if (current) setExpanded((old) => ({ ...old, [current]: true }));
   }, [current, threadId]);
   // Keep the existing startup restoration; expanding folders alone never navigates.
-  const latestSelection = useRef({ current, threadId });
-  latestSelection.current = { current, threadId };
+  const latestSelection = useRef({ current, threadId, routeAgentId });
+  latestSelection.current = { current, threadId, routeAgentId };
   const initialProject = useRef("");
   const initialActions = useRef({ onSelect, onNewChat });
   initialActions.current = { onSelect, onNewChat };
   useEffect(() => {
     if (!current || initialProject.current) return;
-    initialProject.current = current;
-    if (threadId) return;
     const p = state?.projects[current];
+    if (!routeAgentId && !threadId && !p?.last_thread && experts.length === 0)
+      return;
+    initialProject.current = current;
+    if (threadId || routeAgentId) return;
     if (p?.last_thread) {
       void window
         .__octopRuntime!.projects!.threads({ project_id: current })
@@ -369,17 +408,20 @@ export function ProjectNavigation({
           if (
             last &&
             latestSelection.current.current === current &&
-            !latestSelection.current.threadId
+            !latestSelection.current.threadId &&
+            !latestSelection.current.routeAgentId
           )
             initialActions.current.onSelect(last.thread_id, last.agent_id);
         })
         .catch(() => {});
-    } else if (
-      p?.last_expert &&
-      experts.some((a) => a.agent_id === p.last_expert)
-    )
-      initialActions.current.onNewChat(p.last_expert, current);
-  }, [current, threadId, state, experts]);
+    } else {
+      const initialExpert =
+        defaultChatExpert(experts) ??
+        experts.find((a) => a.agent_id === p?.last_expert);
+      if (initialExpert)
+        initialActions.current.onNewChat(initialExpert.agent_id, current);
+    }
+  }, [current, threadId, routeAgentId, state, experts]);
   useEffect(() => {
     const sessions = onSessionEvent(() => setRevision((r) => r + 1));
     const streams = onStreamEvent((event) => {

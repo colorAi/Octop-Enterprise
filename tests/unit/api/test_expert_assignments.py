@@ -10,7 +10,7 @@ from octop_harness.backends.workspace import BackendWorkspace
 
 from octop.api.app import _install_exception_handlers
 from octop.api.deps import current_user, get_server
-from octop.api.routers import agents, expert_assignments
+from octop.api.routers import agents, expert_assignments, preferences
 from octop.config import DatabaseConfig, OctopConfig
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
@@ -88,6 +88,7 @@ def assignment_api(tmp_path):
     app = FastAPI()
     app.include_router(expert_assignments.router, prefix="/api/admin/expert-assignments")
     app.include_router(agents.router, prefix="/api/agents")
+    app.include_router(preferences.router, prefix="/api")
     app.dependency_overrides[get_server] = lambda: server
     app.dependency_overrides[current_user] = lambda: actor["user"]
     _install_exception_handlers(app)
@@ -301,6 +302,49 @@ async def test_admin_assigns_private_expert_without_publishing_and_employee_gets
         assert (await client.get("/api/agents")).json()[0]["agent_id"] == instance
         assert (await client.get("/api/agents?scope=all")).status_code == 403
         assert (await client.post("/api/agents", json={"name": "Bypass"})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_default_expert_follows_assignment_and_cannot_grant_access(assignment_api):
+    env = assignment_api
+    env.access.configure_source(env.admin.id, env.admin.id, 0)
+    env.access.save(env.admin.id, env.employee.id, ["source"], "assigned_only", 0, 1)
+    env.actor["user"] = env.employee
+    path = "/api/preferences/default-expert"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=env.app), base_url="http://test"
+    ) as client:
+        assert (await client.put(path, json={"agent_id": "source"})).status_code == 204
+        assert (await client.put(path, json={"agent_id": "old"})).status_code == 403
+        assert (await client.get("/api/agents")).json()[0]["is_default"] is True
+        env.registry.create.assert_not_awaited()
+        env.actor["user"] = env.admin
+        assert all(not row["is_default"] for row in (await client.get("/api/agents")).json())
+        env.actor["user"] = env.employee
+        instance = (await client.post("/api/agents/source/private-instance")).json()["agent_id"]
+        listed = (await client.get("/api/agents")).json()
+        assert [(row["agent_id"], row["is_default"]) for row in listed] == [(instance, True)]
+        assert (await client.put(path, json={"agent_id": None})).status_code == 204
+        assert (await client.get("/api/agents")).json()[0]["is_default"] is False
+        assert (await client.put(path, json={"agent_id": instance})).status_code == 204
+        env.server.services.thread_repo.insert(
+            thread_id="prior",
+            agent_id=instance,
+            user_id=env.employee.id,
+            channel_type="dashboard",
+            session_key="past",
+            last_active=123,
+        )
+        env.access.save(env.admin.id, env.employee.id, [], "assigned_only", 1, 1)
+        assert env.access.default_expert_id(env.employee.id) is None
+        history = (await client.get("/api/agents")).json()[0]
+        assert (history["agent_id"], history["history_only"], history["is_default"]) == (
+            instance,
+            True,
+            False,
+        )
+        for unavailable in (instance, "source", "missing"):
+            assert (await client.put(path, json={"agent_id": unavailable})).status_code == 403
 
 
 @pytest.mark.asyncio

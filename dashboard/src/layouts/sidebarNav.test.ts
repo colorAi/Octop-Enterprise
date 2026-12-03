@@ -23,6 +23,19 @@ describe("sidebarNav", () => {
     } as unknown as OctopUser;
     const desktop = buildNavSections(employee, { desktopAvailable: true });
     expect(
+      desktop
+        .flatMap((section) => section.items)
+        .find((item) => item.key === "experts"),
+    ).toMatchObject({
+      path: "/my-experts",
+      labelKey: "experts.myExperts",
+    });
+    expect(
+      buildNavSections(adminUser, { desktopAvailable: true })
+        .flatMap((section) => section.items)
+        .find((item) => item.key === "experts")?.path,
+    ).toBe("/experts");
+    expect(
       desktop.find((section) => section.id === "settings")?.items[0],
     ).toMatchObject({
       key: "local-workspace",

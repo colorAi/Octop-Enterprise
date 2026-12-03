@@ -152,12 +152,14 @@ export function buildNavSections(
       icon: <Bot size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.chat",
     });
-  if (navAllowed(user, "experts")) {
+  const personalExperts =
+    opts?.desktopAvailable && user && user.role !== "admin";
+  if (personalExperts || navAllowed(user, "experts")) {
     topItems.push({
       key: "experts",
-      path: "/experts",
+      path: personalExperts ? "/my-experts" : "/experts",
       icon: <GraduationCap size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.experts",
+      labelKey: personalExperts ? "experts.myExperts" : "nav.experts",
     });
   }
   if (navAllowed(user, "tasks")) {

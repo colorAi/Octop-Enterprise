@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { SlashCommandSpec } from "../../../api/modules/slash";
+import { isCompanyDesktop } from "../../../api/desktopRuntime";
 import { resolveSlashIcon } from "../../../utils/slashIcons";
 import { groupSlashByCategory } from "../../../utils/slashCategories";
 import type { SkillSpec } from "../../Agent/Skills/useSkills";
@@ -50,10 +51,7 @@ interface UseSlashMentionInputParams {
     label: string;
     kind: string;
   }[];
-  /**
-   * Subset of experts the user can currently pick — already filtered by the
-   * caller (only running experts). The hook itself doesn't filter further.
-   */
+  /** Running experts, including entries kept visible for chat history. */
   availableExperts: ChatAgentOption[];
   availableSubagents?: AgentSubagentSummary[];
   agentId?: string | null;
@@ -108,9 +106,15 @@ export function useSlashMentionInput({
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionAtIndex, setMentionAtIndex] = useState(-1);
 
+  const companyDesktop = isCompanyDesktop();
   const mentionAgents = useMemo(
-    () => availableExperts.filter((a) => a.agent_id !== agentId),
-    [availableExperts, agentId],
+    () =>
+      availableExperts.filter(
+        (expert) =>
+          !expert.history_only &&
+          (companyDesktop || expert.agent_id !== agentId),
+      ),
+    [availableExperts, companyDesktop, agentId],
   );
 
   const {

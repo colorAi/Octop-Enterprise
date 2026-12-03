@@ -109,6 +109,7 @@ describe("projectChatAgentOption", () => {
         color: "#0052D9",
         is_shared: 1,
         is_owner: 0,
+        history_only: true,
         owner_username: "alice",
       }),
     );
@@ -120,6 +121,7 @@ describe("projectChatAgentOption", () => {
       color: "#0052D9",
       is_shared: true,
       is_owner: false,
+      history_only: true,
       owner_username: "alice",
     });
   });

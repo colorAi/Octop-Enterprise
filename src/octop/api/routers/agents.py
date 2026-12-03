@@ -35,6 +35,7 @@ from octop.infra.agents.settings.runtime_limits import (
 )
 from octop.infra.backend.isolation import isolated_config, isolation_enabled
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.users.expert_access import ExpertAccess
 from octop.infra.users.permissions import user_has_permission
 
 logger = logging.getLogger(__name__)
@@ -218,8 +219,6 @@ def _row_dict(
         if instance is not None:
             payload.update(managed=True, can_edit=False)
         if viewer_user_id is not None and row.user_id == viewer_user_id:
-            from octop.infra.users.expert_access import ExpertAccess
-
             access = ExpertAccess(services)
             unavailable = (
                 not assignments.granted(
@@ -289,10 +288,20 @@ async def list_agents(
     """List agents for the dashboard.
 
     Default ``scope=mine`` returns agents owned by the authenticated user plus
-    agents other users have explicitly shared.
+    agents other users have explicitly shared, or the employee's assigned experts
+    and read-only history. A selectable default is marked with ``is_default``.
     Holders of the ``users`` permission (and admins) may pass ``scope=all``.
     """
-    payloads = await management_read(server, _list_agents, user, server, scope, owner_user_id)
+
+    def list_with_default() -> list[dict[str, Any]]:
+        rows = _list_agents(user, server, scope, owner_user_id)
+        if scope == "mine":
+            default_id = ExpertAccess(server.services).default_expert_id(user.id)
+            for row in rows:
+                row["is_default"] = row["agent_id"] == default_id and not row.get("history_only")
+        return rows
+
+    payloads = await management_read(server, list_with_default)
     resources = getattr(server, "employee_resources", None)
     if resources is not None and scope == "mine":
         for payload in payloads:
@@ -315,8 +324,6 @@ def _list_agents(
 
     assert server.app_runtime is not None
     registry = server.app_runtime.agent_registry
-    from octop.infra.users.expert_access import ExpertAccess
-
     access = ExpertAccess(server.services)
     if access.assigned_only(user.id):
         isolated = isolation_enabled(getattr(server, "config", None))
@@ -425,8 +432,6 @@ async def private_instance(
     server: Any = Depends(get_server),
 ) -> dict[str, str]:
     assert server.app_runtime is not None
-    from octop.infra.users.expert_access import ExpertAccess
-
     access = ExpertAccess(server.services)
     if access.assigned_only(user.id) or access.repo.granted(user.id, agent_id):
         row = await access.instantiate(server.app_runtime.agent_registry, agent_id, user.id)
@@ -628,8 +633,6 @@ async def upload_agent_avatar(
     """Store an uploaded image in the agent workspace and set ``icon_url``."""
     data = await file.read()
     workspace = await require_agent_workspace(agent_id, user=user, server=server, owner_only=True)
-    from octop.infra.users.expert_access import ExpertAccess
-
     ExpertAccess(server.services).assert_manage(agent_id)
     await write_workspace_avatar(workspace, data)
     icon_url = agent_avatar_api_path(agent_id)
@@ -680,8 +683,6 @@ async def delete_agent_avatar(
 ) -> Response:
     """Remove the workspace avatar file and clear ``icon_url``."""
     workspace = await require_agent_workspace(agent_id, user=user, server=server, owner_only=True)
-    from octop.infra.users.expert_access import ExpertAccess
-
     ExpertAccess(server.services).assert_manage(agent_id)
     await delete_workspace_avatar(workspace)
     assert server.app_runtime is not None

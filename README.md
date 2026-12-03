@@ -10,7 +10,7 @@
 <p><strong>AI 专家在员工电脑上处理项目文件，企业统一管理账号、模型和权限。</strong></p>
 
 <p>
-  <a href="https://github.com/colorAi/Octop-Enterprise/releases"><img alt="Version 1.1.0b1" src="https://img.shields.io/badge/version-1.1.0b1-F5453A?style=flat-square"></a>
+  <a href="https://github.com/colorAi/Octop-Enterprise/releases"><img alt="Version 1.1.0b2" src="https://img.shields.io/badge/version-1.1.0b2-F5453A?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-17996B?style=flat-square"></a>
   <a href="docker/enterprise/README.md"><img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-121417?style=flat-square"></a>
   <a href="docker/enterprise/README.md"><img alt="Server: Linux + Docker" src="https://img.shields.io/badge/server-Linux%20%2B%20Docker-3B5BDB?style=flat-square"></a>
@@ -57,7 +57,7 @@ Octop Enterprise 是开源、自托管的企业 AI 工作与协作平台。员�
 
 ## 快速开始
 
-**本页对应 1.1.0b1 预览版。** 1.1 与 1.0.x 数据和部署不兼容，不支持就地升级或跨版本导入，需要全新安装。先用旧版工具备份并保留旧版镜像与配置，再为 1.1 准备独立的数据库、配置和数据目录；同机并行部署时使用不同端口。旧资料可用原版本恢复。[安装、备份与回退](docker/enterprise/README.md#升级与回退)
+**本页对应 1.1.0b2 预览版。** 1.1 与 1.0.x 数据和部署不兼容，不支持就地升级或跨版本导入，需要全新安装。先用旧版工具备份并保留旧版镜像与配置，再为 1.1 准备独立的数据库、配置和数据目录；同机并行部署时使用不同端口。旧资料可用原版本恢复。[安装、备份与回退](docker/enterprise/README.md#升级与回退)
 
 已有 1.0.x 环境请使用对应版本的代码和部署指南。[1.0.x 维护分支](https://github.com/colorAi/Octop-Enterprise/tree/maintenance/1.0.x)
 

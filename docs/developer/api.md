@@ -525,6 +525,7 @@ discovery.
 | `GET` | `/i18n/locales` | public | available locales + fallback chain |
 | `GET` | `/i18n/locales/{locale}/{namespace}` | public | one namespace bundle (errors, tools, channel, slash) |
 | `GET`/`POST` | `/preferences` | user | UI preferences (per-user key/value) |
+| `PUT` | `/preferences/default-expert` | user | Save an available expert from the caller's list with `{"agent_id":"…"}`, or clear it with `{"agent_id":null}`. Returns 204. `GET /agents?scope=mine` marks the current default with `is_default`, including after its employee instance is created. |
 | `GET` | `/slash/commands` | user | slash command catalog for the composer menu |
 | `GET`/`POST` | `/plugins` | user | installed plugin list / install flow |
 | `POST` | `/plugins/reload` | admin (`plugins`) | reload plugins from disk into process |

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from octop.api.deps import current_user, get_server
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.users.expert_access import ExpertAccess
 from octop.infra.users.preferences import (
     MAX_REMOTE_BROWSER_BOOKMARKS,
     PREFERENCES_KEY_TIMEZONE,
@@ -22,9 +23,38 @@ from octop.infra.users.preferences import (
     merge_sidebar_nav_json,
     parse_preferences_json,
 )
+from octop.infra.utils.asyncio import offload
 from octop.infra.utils.locale import normalize_locale
 
 router = APIRouter()
+
+
+class DefaultExpertPreference(BaseModel):
+    agent_id: str | None = Field(
+        description="An expert from the current user's list, or null to clear the default."
+    )
+
+
+@router.put(
+    "/preferences/default-expert",
+    summary="Set the current user's default expert for new conversations",
+    description="Accepts an available expert or its employee instance. The preference follows the assignment when its private instance is first created.",
+    status_code=204,
+)
+async def set_default_expert(
+    body: DefaultExpertPreference,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> None:
+    access = ExpertAccess(server.services)
+    resources = getattr(server, "employee_resources", None)
+    if (
+        body.agent_id is not None
+        and resources is not None
+        and await offload(access.assigned_only, user.id)
+    ):
+        await resources.synchronize(user.id)
+    await offload(access.set_default_expert, user.id, body.agent_id)
 
 
 class RemoteBrowserBookmarkModel(BaseModel):

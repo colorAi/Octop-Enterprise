@@ -1,8 +1,19 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedModel } from "../../../api/types";
+import ChatInput from "./ChatInput";
 import ChatInputActionsRow from "./ChatInputActionsRow";
+
+vi.mock("../../../hooks/useSlashCommands", () => ({
+  useSlashCommands: () => ({ commands: [], labelFor: () => "" }),
+}));
 
 vi.mock("./ContextWindowRing", () => ({
   default: () => null,
@@ -44,6 +55,52 @@ const baseProps = {
 };
 
 describe("ChatInputActionsRow plus menu", () => {
+  it("offers the assigned desktop expert in both pickers after the old expert is revoked", async () => {
+    vi.stubEnv("VITE_DESKTOP_BUNDLE", "1");
+    try {
+      const experts = [
+        { agent_id: "current", name: "小通 · 通用助手" },
+        { agent_id: "old", name: "项目助手", history_only: true },
+      ];
+      const { container } = render(
+        <MemoryRouter>
+          <ChatInput
+            agentId="current"
+            availableExperts={experts}
+            conversationMode="craft"
+            isStreaming={false}
+            onCancel={vi.fn()}
+            onNewChat={vi.fn()}
+            onSend={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByTestId("composer-plus"));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "chat.expertPicker" }),
+      );
+      const panel = await screen.findByTestId("composer-plus-panel");
+      expect(panel).not.toHaveTextContent("项目助手");
+      fireEvent.click(
+        await screen.findByRole("button", { name: "小通 · 通用助手" }),
+      );
+      const input = screen.getByRole("textbox");
+      expect(input).toHaveValue("@小通-·-通用助手 ");
+
+      fireEvent.change(input, { target: { value: "@" } });
+      const mentions = within(container);
+      expect(
+        mentions.getByRole("button", { name: "小通 · 通用助手" }),
+      ).toBeInTheDocument();
+      expect(
+        mentions.queryByRole("button", { name: "项目助手" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps approval, shortcuts, and attachments on the toolbar", () => {
     render(
       <MemoryRouter>

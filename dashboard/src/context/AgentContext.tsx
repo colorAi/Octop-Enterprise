@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from "react";
 import { setActiveAgentId } from "../api/request";
 import { agentApi as legacyAgentApi } from "../api/modules/agent";
+import { isAgentChatReady } from "../utils/agentError";
 
 /**
  * Multi-Agent navigation state.
@@ -26,6 +27,7 @@ export interface OctopAgent {
   isolated?: boolean;
   requires_private_instance?: boolean;
   history_only?: boolean;
+  is_default?: boolean;
   continuation_agent_id?: string | null;
   /** Surrogate integer primary key from the database. */
   id: number;
@@ -103,6 +105,25 @@ export interface EnabledExpertsOptions {
 
 const STORAGE_KEY = "octop:active-agent";
 
+export function availableChatExperts(agents: OctopAgent[]): OctopAgent[] {
+  return agents.filter(
+    (agent) =>
+      !agent.history_only &&
+      agent.kind !== "team" &&
+      isAgentChatReady(agent.state),
+  );
+}
+
+/** Use an explicit default, or the sole available expert when there is no choice. */
+export function defaultChatExpert(
+  experts: OctopAgent[],
+): OctopAgent | undefined {
+  return (
+    experts.find((expert) => expert.is_default) ??
+    (experts.length === 1 ? experts[0] : undefined)
+  );
+}
+
 /**
  * Pure helper: narrow ``agents`` down to those that are "enabled" for the
  * chat surface (running experts). The same predicate is reused by:
@@ -161,6 +182,7 @@ export function agentsSnapshotEqual(
         a.can_edit === b.can_edit &&
         a.requires_private_instance === b.requires_private_instance &&
         a.history_only === b.history_only &&
+        a.is_default === b.is_default &&
         a.default_model === b.default_model &&
         sameMemberIds(a.member_ids, b.member_ids) &&
         sameMemberIds(a.knowledge_base_ids, b.knowledge_base_ids) &&
@@ -184,6 +206,7 @@ export function projectChatAgentOption(agent: OctopAgent): {
   color: string | null;
   is_shared: boolean;
   is_owner: boolean;
+  history_only: boolean;
   owner_username: string | null;
 } {
   return {
@@ -194,6 +217,7 @@ export function projectChatAgentOption(agent: OctopAgent): {
     color: agent.color,
     is_shared: Boolean(agent.is_shared),
     is_owner: Boolean(agent.is_owner),
+    history_only: Boolean(agent.history_only),
     owner_username: agent.owner_username ?? null,
   };
 }
@@ -279,7 +303,11 @@ export function AgentProvider({ children }: { children: ReactNode }) {
         if (haveStored) {
           persistAndApply(stored);
         } else if (merged.length > 0) {
-          persistAndApply(merged[0].agent_id);
+          const available = availableChatExperts(merged);
+          persistAndApply(
+            (defaultChatExpert(available) ?? available[0] ?? merged[0])
+              .agent_id,
+          );
         } else {
           persistAndApply(null);
         }

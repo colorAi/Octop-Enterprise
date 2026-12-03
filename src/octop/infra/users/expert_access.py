@@ -34,6 +34,49 @@ class ExpertAccess:
         state = self.repo.state(user_id)
         return bool(row and row.role != "admin" and state and state["mode"] == "assigned_only")
 
+    def set_default_expert(self, user_id: int, agent_id: str | None) -> None:
+        """Keep the source identity so a first-use private instance retains the preference."""
+        key = f"user:{user_id}:default_expert"
+        if agent_id is None:
+            self.repos.settings_repo.delete(key)
+            return
+        row = self.repos.agent_repo.get(agent_id)
+        if row is None or not row.enabled or row.kind != "expert":
+            raise denied("resource_not_assigned")
+        instance = self.repo.instance(agent_id)
+        if instance is not None:
+            self.assert_use(user_id, agent_id)
+            source_id, row_id = instance["source_agent_id"], instance["source_row_id"]
+        else:
+            if not self.repo.granted(user_id, agent_id, row.id):
+                self.assert_use(user_id, agent_id)
+                if row.user_id != user_id and not row.is_shared:
+                    raise denied("resource_not_assigned")
+            source_id, row_id = row.agent_id, row.id
+        self.repos.settings_repo.set(key, f"{source_id}:{row_id}")
+
+    def default_expert_id(self, user_id: int) -> str | None:
+        saved: str | None = self.repos.settings_repo.get(f"user:{user_id}:default_expert")
+        if not saved:
+            return None
+        source_id, _, row_id = saved.rpartition(":")
+        source = self.repos.agent_repo.get(source_id)
+        if source is None or not source.enabled or str(source.id) != row_id:
+            return None
+        if not self.repo.granted(user_id, source_id, source.id):
+            if self.assigned_only(user_id) or (source.user_id != user_id and not source.is_shared):
+                return None
+            return source_id
+        for instance in self.repo.instances(user_id):
+            if (
+                instance["source_agent_id"] == source_id
+                and instance["source_row_id"] == source.id
+                and instance["state"] == "ready"
+                and self.repos.agent_repo.get(instance["instance_agent_id"]) is not None
+            ):
+                return str(instance["instance_agent_id"])
+        return source_id
+
     def assert_use(self, user_id: int, agent_id: str) -> None:
         user = self.repos.user_repo.get(user_id)
         if user is None or user.disabled:

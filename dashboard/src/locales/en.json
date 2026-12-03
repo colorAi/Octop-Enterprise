@@ -851,6 +851,13 @@
       "memory": "Memory"
     },
     "myExperts": "My Experts",
+    "defaultForNewChats": "Choose a default expert for new conversations.",
+    "defaultExpert": "Default expert",
+    "setDefault": "Set as default",
+    "clearDefault": "Clear default",
+    "noAvailableExperts": "No experts are available. Ask your administrator to assign one.",
+    "newWithAnother": "Start a chat with another expert",
+    "newWithDefault": "Start a chat with {{name}}",
     "expertLibrary": "Built-in Experts",
     "expertMarket": "Expert Market",
     "viewCard": "Cards",

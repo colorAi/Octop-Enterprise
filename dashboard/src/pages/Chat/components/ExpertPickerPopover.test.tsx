@@ -1,7 +1,8 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { canAccessPath } from "../../../utils/permissions";
 import ExpertPickerPopover from "./ExpertPickerPopover";
 import {
   HIDDEN_SHARED_EXPERTS_STORAGE_KEY,
@@ -87,5 +88,33 @@ describe("ExpertPickerPopover hide shared experts", () => {
         name: /chat\.expertPickerHidden|Hidden experts|已隐藏专家/,
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("takes an employee to personal expert settings without admin permissions", async () => {
+    const employee = { role: "user", permissions: [] };
+    expect(canAccessPath(employee, "/my-experts")).toBe(true);
+    expect(canAccessPath(employee, "/experts")).toBe(false);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <ExpertPickerPopover
+                agents={agents}
+                selectedAgentIds={[]}
+                onSelect={vi.fn()}
+              />
+            }
+          />
+          <Route path="/my-experts" element={<h1>Personal choices</h1>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "experts.myExperts" }));
+    expect(
+      await screen.findByRole("heading", { name: "Personal choices" }),
+    ).toBeInTheDocument();
   });
 });
